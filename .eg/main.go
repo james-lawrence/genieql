@@ -43,21 +43,8 @@ func main() {
 		egpostgresql.Auto,
 		Setup,
 		Generate,
-		eggolang.AutoCompile(
-			eggolang.CompileOption.BuildOptions(
-				eggolang.Build(
-					eggolang.BuildOption.Tags("genieql.duckdb"),
-				),
-			),
-		),
-		eggolang.AutoTest(
-			eggolang.TestOption.BuildOptions(
-				eggolang.Build(
-					eggolang.BuildOption.Tags("genieql.duckdb"),
-				),
-			),
-			eggolang.TestOption.Verbose(true),
-		),
+		eggolang.New().Tags("genieql.duckdb").AutoCompile(),
+		eggolang.New().Tags("genieql.duckdb").Verbose(true).AutoTest(),
 	)
 
 	if err != nil {
