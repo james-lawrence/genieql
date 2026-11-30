@@ -3,28 +3,26 @@ package astcodec_test
 import (
 	"bytes"
 	"errors"
+	"testing"
 
 	"github.com/james-lawrence/genieql/astcodec"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Formatting", func() {
-	Describe("FormatOutput", func() {
-		It("should format the code", func() {
-			buffer := bytes.NewBuffer([]byte{})
-			Expect(astcodec.FormatOutput(buffer, []byte(unformattedCode))).ToNot(HaveOccurred())
-			Expect(buffer.String()).To(Equal(formattedCode))
-		})
-
-		It("should error when invalid code is provided", func() {
-			buffer := bytes.NewBuffer([]byte{})
-			err := errors.Unwrap(astcodec.FormatOutput(buffer, []byte(invalidCode)))
-			Expect(err).To(MatchError("failed to add required imports: generated.go:2:1: expected 'package', found 'func'"))
-		})
+func TestFormatOutput(t *testing.T) {
+	t.Run("should format the code", func(t *testing.T) {
+		buffer := bytes.NewBuffer([]byte{})
+		require.NoError(t, astcodec.FormatOutput(buffer, []byte(unformattedCode)))
+		require.Equal(t, formattedCode, buffer.String())
 	})
-})
+
+	t.Run("should error when invalid code is provided", func(t *testing.T) {
+		buffer := bytes.NewBuffer([]byte{})
+		err := errors.Unwrap(astcodec.FormatOutput(buffer, []byte(invalidCode)))
+		require.EqualError(t, err, "failed to add required imports: generated.go:2:1: expected 'package', found 'func'")
+	})
+}
 
 const invalidCode = `
 func HelloWorld() {

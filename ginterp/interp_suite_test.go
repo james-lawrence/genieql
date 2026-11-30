@@ -1,7 +1,9 @@
 package ginterp_test
 
 import (
+	"flag"
 	"log"
+	"os"
 	"testing"
 
 	"github.com/james-lawrence/genieql"
@@ -9,14 +11,12 @@ import (
 	"github.com/james-lawrence/genieql/dialects"
 	"github.com/james-lawrence/genieql/internal/drivers"
 	"github.com/james-lawrence/genieql/internal/testx"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 )
 
-func TestInterp(t *testing.T) {
+func TestMain(m *testing.M) {
+	flag.Parse()
 	testx.Logging()
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Interp Suite")
+	os.Exit(m.Run())
 }
 
 func DialectConfig1() genieql.Configuration {

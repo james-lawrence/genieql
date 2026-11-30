@@ -5,43 +5,33 @@ import (
 	"go/ast"
 	"go/token"
 	"io"
+	"testing"
 
 	"github.com/james-lawrence/genieql/astcodec"
 	"github.com/james-lawrence/genieql/astutil"
 	"github.com/james-lawrence/genieql/genieqltest"
 	. "github.com/james-lawrence/genieql/ginterp"
-	"github.com/james-lawrence/genieql/internal/errorsx"
 	"github.com/james-lawrence/genieql/internal/membufx"
 	"github.com/james-lawrence/genieql/internal/testx"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Insert", func() {
+func TestInsert(t *testing.T) {
 	rowsScanner := &ast.FuncDecl{
 		Name: ast.NewIdent("NewExampleScannerStatic"),
 		Type: astutil.MustParseExpr(token.NewFileSet(), "func(rows *sql.Rows, err error) ExampleScanner").(*ast.FuncType),
 	}
 	config := DialectConfig1()
 	ctx, err := genieqltest.GeneratorContext(config)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
-	DescribeTable(
-		"examples",
-		func(in Insert, out io.Reader) {
-			var (
-				b         = bytes.NewBufferString("package example\n")
-				formatted = bytes.NewBufferString("")
-			)
-
-			Expect(in.Generate(b)).To(Succeed())
-			Expect(astcodec.FormatOutput(formatted, b.Bytes())).To(Succeed())
-			// Expect(os.WriteFile("derp.txt", formatted.Bytes(), 0600)).To(Succeed())
-			// log.Printf("%s\nexpected\n%s\n", formatted.String(), testx.ReadString(out))
-			Expect(formatted.String()).To(Equal(testx.IOString(out)))
-		},
-		Entry(
+	for _, c := range []struct {
+		name string
+		in   Insert
+		out  io.Reader
+	}{
+		{
 			"example 1 - basic insert",
 			NewInsert(
 				ctx,
@@ -58,8 +48,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.1.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 2 - ignored fields",
 			NewInsert(
 				ctx,
@@ -72,8 +62,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo").Ignore("a"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.2.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 3 - default fields",
 			NewInsert(
 				ctx,
@@ -86,8 +76,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo").Default("a"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.3.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 4 - mix of ignored and default fields",
 			NewInsert(
 				ctx,
@@ -100,8 +90,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo").Ignore("a").Default("b"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.4.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 5 - allow upserts",
 			NewInsert(
 				ctx,
@@ -114,8 +104,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo").Ignore("a").Default("b").Conflict("ON CONFLICT c = {a.C}"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.5.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 6 - additional parameters",
 			NewInsert(
 				ctx,
@@ -129,8 +119,8 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("foo").Ignore("a").Default("b").Conflict("ON CONFLICT id = {id} AND c = {a.C}"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.6.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 7 - schema-qualified table",
 			NewInsert(
 				ctx,
@@ -147,6 +137,17 @@ var _ = Describe("Insert", func() {
 				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("a")),
 			).Into("schema", "foo"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/inserts/example.7.go"))),
-		),
-	)
-})
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var (
+				b         = bytes.NewBufferString("package example\n")
+				formatted = bytes.NewBufferString("")
+			)
+
+			require.NoError(t, c.in.Generate(b))
+			require.NoError(t, astcodec.FormatOutput(formatted, b.Bytes()))
+			require.Equal(t, testx.IOString(c.out), formatted.String())
+		})
+	}
+}

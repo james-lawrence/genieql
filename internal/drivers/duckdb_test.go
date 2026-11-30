@@ -17,7 +17,7 @@ func TestDuckdb(t *testing.T) {
 	})
 
 	t.Run("LookupType", func(t *testing.T) {
-		testfn := lookupDefinitionTestStdlib(errorsx.Must(genieql.LookupDriver(DuckDB)).LookupType)
+		testfn := lookupDefinitionTest(errorsx.Must(genieql.LookupDriver(DuckDB)).LookupType)
 
 		t.Run("LookupType - unimplemented (rune)", func(t *testing.T) {
 			testfn(t, "rune", "", errorsx.New("failed"))

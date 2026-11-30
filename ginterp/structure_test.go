@@ -3,36 +3,28 @@ package ginterp_test
 import (
 	"bytes"
 	"io"
+	"testing"
 
 	"github.com/james-lawrence/genieql/astcodec"
 	"github.com/james-lawrence/genieql/genieqltest"
 	. "github.com/james-lawrence/genieql/ginterp"
-	"github.com/james-lawrence/genieql/internal/errorsx"
 	"github.com/james-lawrence/genieql/internal/membufx"
 	"github.com/james-lawrence/genieql/internal/testx"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Structure", func() {
+func TestStructure(t *testing.T) {
 	config := DialectConfig1()
 	ctx, err := genieqltest.GeneratorContext(config)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
-	DescribeTable(
-		"examples",
-		func(in Structure, out io.Reader) {
-			var (
-				b         = bytes.NewBufferString("package example\n")
-				formatted = bytes.NewBufferString("")
-			)
-
-			Expect(in.Generate(b)).To(Succeed())
-			Expect(astcodec.FormatOutput(formatted, b.Bytes())).To(Succeed())
-			Expect(formatted.String()).To(Equal(testx.IOString(out)))
-		},
-		Entry(
+	for _, c := range []struct {
+		name string
+		in   Structure
+		out  io.Reader
+	}{
+		{
 			"example 1 - basic structure",
 			func() Structure {
 				s := NewStructure(ctx, "StructureExample1", nil)
@@ -40,8 +32,8 @@ var _ = Describe("Structure", func() {
 				return s
 			}(),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/structures/example.1.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 2 - ignored fields",
 			func() Structure {
 				s := NewStructure(ctx, "StructureExample2", nil)
@@ -50,8 +42,8 @@ var _ = Describe("Structure", func() {
 				return s
 			}(),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/structures/example.2.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 3 - schema-qualified table",
 			func() Structure {
 				s := NewStructure(ctx, "StructureExample3", nil)
@@ -59,6 +51,17 @@ var _ = Describe("Structure", func() {
 				return s
 			}(),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/structures/example.3.go"))),
-		),
-	)
-})
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var (
+				b         = bytes.NewBufferString("package example\n")
+				formatted = bytes.NewBufferString("")
+			)
+
+			require.NoError(t, c.in.Generate(b))
+			require.NoError(t, astcodec.FormatOutput(formatted, b.Bytes()))
+			require.Equal(t, testx.IOString(c.out), formatted.String())
+		})
+	}
+}

@@ -3,6 +3,7 @@ package ginterp_test
 import (
 	"go/ast"
 	"go/token"
+	"testing"
 
 	"github.com/james-lawrence/genieql/astcodec"
 	"github.com/james-lawrence/genieql/astutil"
@@ -12,14 +13,12 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/james-lawrence/genieql/internal/errorsx"
 	"github.com/james-lawrence/genieql/internal/membufx"
 	"github.com/james-lawrence/genieql/internal/testx"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Batch Insert", func() {
+func TestBatchInsert(t *testing.T) {
 	rowsScanner := &ast.FuncDecl{
 		Name: ast.NewIdent("NewExampleScannerStatic"),
 		Type: astutil.MustParseExpr(token.NewFileSet(), "func(rows *sql.Rows, err error) ExampleScanner").(*ast.FuncType),
@@ -27,26 +26,14 @@ var _ = Describe("Batch Insert", func() {
 
 	config := DialectConfig1()
 	ctx, err := genieqltest.GeneratorContext(config)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
-	DescribeTable(
-		"examples",
-		func(in InsertBatch, out io.Reader) {
-			var (
-				b         = bytes.NewBufferString("package example\n")
-				formatted = bytes.NewBufferString("")
-			)
-
-			Expect(in.Generate(b)).To(Succeed())
-			Expect(astcodec.FormatOutput(formatted, b.Bytes())).To(Succeed())
-
-			output := testx.IOString(out)
-			// log.Println(formatted.String())
-			// log.Printf("%s\nexpected\n%s\n", formatted.String(), output)
-
-			Expect(formatted.String()).To(Equal(output))
-		},
-		Entry(
+	for _, c := range []struct {
+		name string
+		in   InsertBatch
+		out  io.Reader
+	}{
+		{
 			"example 1 - batch insert",
 			NewBatchInsert(
 				ctx,
@@ -58,8 +45,8 @@ var _ = Describe("Batch Insert", func() {
 				rowsScanner,
 			).Into("foo"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/insert.batch/example.1.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 2 - batch insert n = 2",
 			NewBatchInsert(
 				ctx,
@@ -71,8 +58,8 @@ var _ = Describe("Batch Insert", func() {
 				rowsScanner,
 			).Into("foo").Batch(2),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/insert.batch/example.2.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 3 - batch insert n = 10",
 			NewBatchInsert(
 				ctx,
@@ -84,8 +71,8 @@ var _ = Describe("Batch Insert", func() {
 				rowsScanner,
 			).Into("foo").Batch(10),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/insert.batch/example.3.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 4 - batch insert conflict",
 			NewBatchInsert(
 				ctx,
@@ -97,8 +84,8 @@ var _ = Describe("Batch Insert", func() {
 				rowsScanner,
 			).Into("foo").Conflict("ON CONFLICT id = {s.A}").Batch(2),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/insert.batch/example.4.go"))),
-		),
-		Entry(
+		},
+		{
 			"example 5 - schema-qualified table",
 			NewBatchInsert(
 				ctx,
@@ -110,6 +97,17 @@ var _ = Describe("Batch Insert", func() {
 				rowsScanner,
 			).Into("schema", "foo"),
 			io.Reader(membufx.NewMemBuffer(testx.Fixture(".fixtures/insert.batch/example.5.go"))),
-		),
-	)
-})
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var (
+				b         = bytes.NewBufferString("package example\n")
+				formatted = bytes.NewBufferString("")
+			)
+
+			require.NoError(t, c.in.Generate(b))
+			require.NoError(t, astcodec.FormatOutput(formatted, b.Bytes()))
+			require.Equal(t, testx.IOString(c.out), formatted.String())
+		})
+	}
+}

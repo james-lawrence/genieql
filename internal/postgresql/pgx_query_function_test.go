@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"github.com/james-lawrence/genieql"
 	"github.com/james-lawrence/genieql/astcodec"
@@ -17,11 +18,10 @@ import (
 
 	. "github.com/james-lawrence/genieql/internal/postgresql"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Scanner", func() {
+func TestQueryFunction(t *testing.T) {
 	pkg := &build.Package{
 		Name: "example",
 		Dir:  ".fixtures",
@@ -67,8 +67,14 @@ var _ = Describe("Scanner", func() {
 		},
 	}
 
-	DescribeTable("build a query function based on the options",
-		func(fixture string, options ...generators.QueryFunctionOption) {
+	for _, c := range []struct {
+		name, fixture string
+		options       []generators.QueryFunctionOption
+	}{
+		{"example 1 - net.IPNet rows scanner", ".fixtures/functions-query/output1.go", []generators.QueryFunctionOption{generators.QFOName("queryFunction1"), generators.QFOSharedParameters(astutil.Field(astutil.SelExpr("net", "IPNet"), ast.NewIdent("a"))), generators.QFOScanner(exampleScanner), generators.QFOQueryer("q", astutil.SelExpr("sqlx", "Queryer"))}},
+		{"example 2 - net.IPNet row scanner", ".fixtures/functions-query/output2.go", []generators.QueryFunctionOption{generators.QFOName("queryFunction2"), generators.QFOSharedParameters(astutil.Field(astutil.SelExpr("net", "IPNet"), ast.NewIdent("a"))), generators.QFOScanner(exampleRowScanner), generators.QFOQueryer("q", astutil.SelExpr("sqlx", "Queryer"))}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 
@@ -80,30 +86,14 @@ var _ = Describe("Scanner", func() {
 				Driver:         driver,
 			}
 			buffer.WriteString("package example\n\n")
-			Expect(generators.NewQueryFunction(ctx, options...).Generate(buffer)).ToNot(HaveOccurred())
+			require.NoError(t, generators.NewQueryFunction(ctx, c.options...).Generate(buffer))
 			buffer.WriteString("\n")
 
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
 
-			expected, err := os.ReadFile(fixture)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		Entry(
-			"example 1 - net.IPNet rows scanner",
-			".fixtures/functions-query/output1.go",
-			generators.QFOName("queryFunction1"),
-			generators.QFOSharedParameters(astutil.Field(astutil.SelExpr("net", "IPNet"), ast.NewIdent("a"))),
-			generators.QFOScanner(exampleScanner),
-			generators.QFOQueryer("q", astutil.SelExpr("sqlx", "Queryer")),
-		),
-		Entry(
-			"example 2 - net.IPNet row scanner",
-			".fixtures/functions-query/output2.go",
-			generators.QFOName("queryFunction2"),
-			generators.QFOSharedParameters(astutil.Field(astutil.SelExpr("net", "IPNet"), ast.NewIdent("a"))),
-			generators.QFOScanner(exampleRowScanner),
-			generators.QFOQueryer("q", astutil.SelExpr("sqlx", "Queryer")),
-		),
-	)
-})
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
+}

@@ -7,12 +7,10 @@ import (
 	"testing"
 
 	"github.com/mattn/go-isatty"
-
-	. "github.com/onsi/gomega"
 )
 
 // Logging enable logging if stdout terminal is a tty.
-// generally this means run the ginkgo without the -p (parallel) option.
+// generally this means running go test with -v.
 func Logging() {
 	log.SetFlags(log.Lshortfile | log.Ldate | log.LUTC)
 	log.SetOutput(os.Stderr)
@@ -25,5 +23,7 @@ func Logging() {
 }
 
 func MaybePanic(err error) {
-	Expect(err).To(Succeed())
+	if err != nil {
+		panic(err)
+	}
 }

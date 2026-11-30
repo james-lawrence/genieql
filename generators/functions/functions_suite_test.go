@@ -1,15 +1,15 @@
 package functions_test
 
 import (
-	"github.com/james-lawrence/genieql/internal/testx"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
+	"flag"
+	"os"
 	"testing"
+
+	"github.com/james-lawrence/genieql/internal/testx"
 )
 
-func TestFunctions(t *testing.T) {
+func TestMain(m *testing.M) {
+	flag.Parse()
 	testx.Logging()
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Functions Suite")
+	os.Exit(m.Run())
 }

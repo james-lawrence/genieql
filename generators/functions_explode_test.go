@@ -6,6 +6,7 @@ import (
 	"go/build"
 	"go/token"
 	"os"
+	"testing"
 
 	"github.com/james-lawrence/genieql"
 	"github.com/james-lawrence/genieql/astcodec"
@@ -14,13 +15,11 @@ import (
 	. "github.com/james-lawrence/genieql/generators"
 	"github.com/james-lawrence/genieql/genieqltest"
 	"github.com/james-lawrence/genieql/internal/drivers"
-	"github.com/james-lawrence/genieql/internal/errorsx"
 
-	"github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-func explodetest(config genieql.Configuration, driver genieql.Driver, pkg *build.Package, fixture string, param *ast.Field, fields []genieql.ColumnMap, options ...QueryFunctionOption) {
+func explodetest(t *testing.T, config genieql.Configuration, driver genieql.Driver, pkg *build.Package, fixture string, param *ast.Field, fields []genieql.ColumnMap, options ...QueryFunctionOption) {
 	buffer := bytes.NewBuffer([]byte{})
 	formatted := bytes.NewBuffer([]byte{})
 
@@ -33,19 +32,19 @@ func explodetest(config genieql.Configuration, driver genieql.Driver, pkg *build
 	}
 
 	buffer.WriteString("package example\n\n")
-	Expect(NewExploderFunction(ctx, param, fields, options...).Generate(buffer)).ToNot(HaveOccurred())
+	require.NoError(t, NewExploderFunction(ctx, param, fields, options...).Generate(buffer))
 	buffer.WriteString("\n")
 
-	Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
+	require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
 
 	expected, err := os.ReadFile(fixture)
-	Expect(err).ToNot(HaveOccurred())
+	require.NoError(t, err)
 	// log.Println(formatted.String())
 	// log.Println(string(expected))
-	Expect(formatted.String()).To(Equal(string(expected)))
+	require.Equal(t, string(expected), formatted.String())
 }
 
-var _ = ginkgo.Describe("FunctionsExplode", func() {
+func TestFunctionsExplode(t *testing.T) {
 	pkg := &build.Package{
 		Name: "example",
 		Dir:  ".fixtures",
@@ -59,42 +58,36 @@ var _ = ginkgo.Describe("FunctionsExplode", func() {
 	)
 
 	stdlib, err := genieql.LookupDriver(drivers.StandardLib)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
 	psql, err := genieql.LookupDriver(drivers.PGX)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
-	ginkgo.DescribeTable("build a exploding function based on the options",
-		explodetest,
-		ginkgo.Entry(
-			"example 1 - stdlib",
-			config,
-			stdlib,
-			pkg,
-			".fixtures/functions-explode/output.1.go",
-			astutil.Field(ast.NewIdent("Foo"), ast.NewIdent("arg1")),
-			[]genieql.ColumnMap{
-				genieqltest.NewColumnMap(stdlib, "int", "arg1", "field1"),
-				genieqltest.NewColumnMap(stdlib, "int", "arg1", "field2"),
-				genieqltest.NewColumnMap(stdlib, "bool", "arg1", "field3"),
-			},
-			QFOName("explodeFunction1"),
-		),
-		ginkgo.Entry(
-			"example 2 - postgres",
-			config,
-			psql,
-			pkg,
-			".fixtures/functions-explode/output.2.go",
-			astutil.Field(ast.NewIdent("Foo"), ast.NewIdent("arg1")),
-			[]genieql.ColumnMap{
-				genieqltest.NewColumnMap(psql, "int", "arg1", "field1"),
-				genieqltest.NewColumnMap(psql, "int", "arg1", "field2"),
-				genieqltest.NewColumnMap(psql, "bool", "arg1", "field3"),
-				genieqltest.NewColumnMap(psql, "time.Time", "arg1", "field4"),
-				genieqltest.NewColumnMap(psql, "*time.Time", "arg1", "field5"),
-			},
-			QFOName("explodeFunction1"),
-		),
-	)
-})
+	for _, c := range []struct {
+		name    string
+		config  genieql.Configuration
+		driver  genieql.Driver
+		pkg     *build.Package
+		fixture string
+		param   *ast.Field
+		fields  []genieql.ColumnMap
+		options []QueryFunctionOption
+	}{
+		{"example 1 - stdlib", config, stdlib, pkg, ".fixtures/functions-explode/output.1.go", astutil.Field(ast.NewIdent("Foo"), ast.NewIdent("arg1")), []genieql.ColumnMap{
+			genieqltest.NewColumnMap(stdlib, "int", "arg1", "field1"),
+			genieqltest.NewColumnMap(stdlib, "int", "arg1", "field2"),
+			genieqltest.NewColumnMap(stdlib, "bool", "arg1", "field3"),
+		}, []QueryFunctionOption{QFOName("explodeFunction1")}},
+		{"example 2 - postgres", config, psql, pkg, ".fixtures/functions-explode/output.2.go", astutil.Field(ast.NewIdent("Foo"), ast.NewIdent("arg1")), []genieql.ColumnMap{
+			genieqltest.NewColumnMap(psql, "int", "arg1", "field1"),
+			genieqltest.NewColumnMap(psql, "int", "arg1", "field2"),
+			genieqltest.NewColumnMap(psql, "bool", "arg1", "field3"),
+			genieqltest.NewColumnMap(psql, "time.Time", "arg1", "field4"),
+			genieqltest.NewColumnMap(psql, "*time.Time", "arg1", "field5"),
+		}, []QueryFunctionOption{QFOName("explodeFunction1")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			explodetest(t, c.config, c.driver, c.pkg, c.fixture, c.param, c.fields, c.options...)
+		})
+	}
+}

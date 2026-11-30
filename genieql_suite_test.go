@@ -1,15 +1,15 @@
 package genieql_test
 
 import (
-	"github.com/james-lawrence/genieql/internal/testx"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-
+	"flag"
+	"os"
 	"testing"
+
+	"github.com/james-lawrence/genieql/internal/testx"
 )
 
-func TestGenieql(t *testing.T) {
+func TestMain(m *testing.M) {
+	flag.Parse()
 	testx.Logging()
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Genieql Suite")
+	os.Exit(m.Run())
 }

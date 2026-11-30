@@ -5,6 +5,7 @@ import (
 	"go/build"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"github.com/james-lawrence/genieql"
 
@@ -16,11 +17,10 @@ import (
 
 	. "github.com/james-lawrence/genieql/generators"
 
-	"github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = ginkgo.Describe("Structure", func() {
+func TestStructure(t *testing.T) {
 	pkg := &build.Package{
 		Name: "example",
 		Dir:  ".fixtures",
@@ -37,43 +37,34 @@ var _ = ginkgo.Describe("Structure", func() {
 
 	driver := testx.Must(genieql.LookupDriver(config.Driver))
 
-	ginkgo.DescribeTable("build a structure based on the definition file",
-		func(fixture string, options ...StructOption) {
+	for _, c := range []struct {
+		name    string
+		fixture string
+		options []StructOption
+	}{
+		{"type1 structure", ".fixtures/structures/type1.go", []StructOption{StructOptionTableStrategy("type1"), StructOptionName("MyStruct")}},
+		{"type1 structure with configuration", ".fixtures/structures/type1_configuration.go", []StructOption{StructOptionTableStrategy("type1"), StructOptionName("Lowercase"), StructOptionRenameMap(map[string]string{
+			"field1": "CustomName",
+		}), StructOptionAliasStrategy(genieql.MCOTransformations("lowercase"))}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 
 			buffer.WriteString("package example\n\n")
-			options = append(options, StructOptionContext(Context{
+			options := append(c.options, StructOptionContext(Context{
 				Configuration:  config,
 				Dialect:        postgresql.NewDialect(DB),
 				CurrentPackage: pkg,
 				Driver:         driver,
 			}))
 			g := NewStructure(options...)
-			Expect(g.Generate(buffer)).ToNot(HaveOccurred())
+			require.NoError(t, g.Generate(buffer))
 			buffer.WriteString("\n")
-			expected, err := os.ReadFile(fixture)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
-			// fmt.Println("output\n", formatted.String())
-			// fmt.Println("expected\n", string(expected))
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		ginkgo.Entry(
-			"type1 structure",
-			".fixtures/structures/type1.go",
-			StructOptionTableStrategy("type1"),
-			StructOptionName("MyStruct"),
-		),
-		ginkgo.Entry(
-			"type1 structure with configuration",
-			".fixtures/structures/type1_configuration.go",
-			StructOptionTableStrategy("type1"),
-			StructOptionName("Lowercase"),
-			StructOptionRenameMap(map[string]string{
-				"field1": "CustomName",
-			}),
-			StructOptionAliasStrategy(genieql.MCOTransformations("lowercase")),
-		),
-	)
-})
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
+}

@@ -10,13 +10,11 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/james-lawrence/genieql/internal/errorsx"
-	"github.com/onsi/ginkgo/v2"
-	"github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
 )
 
-func TempDir() string {
-	return ginkgo.GinkgoT().TempDir()
+func TempDir(t testing.TB) string {
+	return t.TempDir()
 }
 
 func Fixture(fixture string) []byte {
@@ -36,7 +34,9 @@ func ReadString(path ...string) string {
 // Must is a small language extension for panicing on the common
 // value, error return pattern. only used in tests.
 func Must[T any](v T, err error) T {
-	gomega.Expect(err).To(gomega.BeNil())
+	if err != nil {
+		panic(err)
+	}
 	return v
 }
 

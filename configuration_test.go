@@ -5,88 +5,77 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"testing"
 
 	. "github.com/james-lawrence/genieql"
 	"github.com/james-lawrence/genieql/internal/testx"
 	"github.com/james-lawrence/genieql/internal/userx"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Configuration", func() {
-	Describe("ConfigurationFromURI", func() {
-		It("should extract all fields from the URI", func() {
+func TestConfiguration(t *testing.T) {
+	t.Run("ConfigurationFromURI", func(t *testing.T) {
+		t.Run("should extract all fields from the URI", func(t *testing.T) {
 			uri, err := url.Parse("postgres://soandso:password@localhost:5432/databasename?sslmode=disable")
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			config, err := NewConfiguration(
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 				ConfigurationOptionQueryer("sqlx.Queryer"),
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(config.Driver).To(Equal("github.com/jackc/pgx"))
-			Expect(config.Dialect).To(Equal("postgres"))
-			Expect(config.Database).To(Equal("databasename"))
-			Expect(config.Host).To(Equal("localhost"))
-			Expect(config.Port).To(Equal(5432))
-			Expect(config.Username).To(Equal("soandso"))
-			Expect(config.Password).To(Equal("password"))
-			Expect(config.Queryer).To(Equal("sqlx.Queryer"))
+			require.NoError(t, err)
+			require.Equal(t, "github.com/jackc/pgx", config.Driver)
+			require.Equal(t, "postgres", config.Dialect)
+			require.Equal(t, "databasename", config.Database)
+			require.Equal(t, "localhost", config.Host)
+			require.Equal(t, 5432, config.Port)
+			require.Equal(t, "soandso", config.Username)
+			require.Equal(t, "password", config.Password)
+			require.Equal(t, "sqlx.Queryer", config.Queryer)
 		})
 
-		It("should properly extract a URI without a password", func() {
+		t.Run("should properly extract a URI without a password", func(t *testing.T) {
 			uri, err := url.Parse("postgres://soandso@localhost:5432/databasename?sslmode=disable")
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			config, err := NewConfiguration(
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(config.Driver).To(Equal("github.com/jackc/pgx"))
-			Expect(config.Dialect).To(Equal("postgres"))
-			Expect(config.Database).To(Equal("databasename"))
-			Expect(config.Host).To(Equal("localhost"))
-			Expect(config.Port).To(Equal(5432))
-			Expect(config.Username).To(Equal("soandso"))
-			Expect(config.Password).To(Equal(""))
+			require.NoError(t, err)
+			require.Equal(t, "github.com/jackc/pgx", config.Driver)
+			require.Equal(t, "postgres", config.Dialect)
+			require.Equal(t, "databasename", config.Database)
+			require.Equal(t, "localhost", config.Host)
+			require.Equal(t, 5432, config.Port)
+			require.Equal(t, "soandso", config.Username)
+			require.Equal(t, "", config.Password)
 		})
 
-		It("should handle missing ports", func() {
+		t.Run("should handle missing ports", func(t *testing.T) {
 			uri, err := url.Parse("postgres://soandso@localhost/databasename?sslmode=disable")
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			config, err := NewConfiguration(
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 			)
-			Expect(err).To(Succeed())
-			Expect(config.Driver).To(Equal("github.com/jackc/pgx"))
-			Expect(config.Dialect).To(Equal("postgres"))
-			Expect(config.Database).To(Equal("databasename"))
-			Expect(config.Host).To(Equal("localhost"))
-			Expect(config.Port).To(Equal(0))
-			Expect(config.Username).To(Equal("soandso"))
-			Expect(config.Password).To(Equal(""))
+			require.NoError(t, err)
+			require.Equal(t, "github.com/jackc/pgx", config.Driver)
+			require.Equal(t, "postgres", config.Dialect)
+			require.Equal(t, "databasename", config.Database)
+			require.Equal(t, "localhost", config.Host)
+			require.Equal(t, 0, config.Port)
+			require.Equal(t, "soandso", config.Username)
+			require.Equal(t, "", config.Password)
 		})
 	})
 
-	Describe("Write and Read Configuration", func() {
-		var tmpdir string
-		var uri *url.URL
+	t.Run("Write and Read Configuration", func(t *testing.T) {
+		tmpdir := t.TempDir()
+		uri, err := url.Parse("postgres://soandso:password@localhost:5432/databasename?sslmode=disable")
+		require.NoError(t, err)
 
-		BeforeEach(func() {
-			var err error
-			tmpdir, err = os.MkdirTemp(".", "bootstrap")
-			Expect(err).ToNot(HaveOccurred())
-			uri, err = url.Parse("postgres://soandso:password@localhost:5432/databasename?sslmode=disable")
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		AfterEach(func() {
-			Expect(os.RemoveAll(tmpdir)).ToNot(HaveOccurred())
-		})
-
-		It("should be able to write and read a configuration", func() {
+		t.Run("should be able to write and read a configuration", func(t *testing.T) {
 			var (
 				readConfig Configuration
 			)
@@ -95,35 +84,34 @@ var _ = Describe("Configuration", func() {
 				ConfigurationOptionDatabase(uri),
 				ConfigurationOptionLocation(filepath.Join(tmpdir, "dummy.config")),
 			)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			config, err := NewConfiguration(
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 				ConfigurationOptionLocation(filepath.Join(tmpdir, "dummy.config")),
 				ConfigurationOptionZeroDynamic,
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(WriteConfiguration(config)).ToNot(HaveOccurred())
+			require.NoError(t, err)
+			require.NoError(t, WriteConfiguration(config))
 
-			Expect(ReadConfiguration(&readConfig, ConfigurationOptionZeroDynamic)).ToNot(HaveOccurred())
-			Expect(readConfig).To(Equal(config))
+			require.NoError(t, ReadConfiguration(&readConfig, ConfigurationOptionZeroDynamic))
+			require.Equal(t, config, readConfig)
 		})
 	})
 
-	Describe("Bootstrap", func() {
+	t.Run("Bootstrap", func(t *testing.T) {
 		var tmpdir string
 		var uri *url.URL
 
-		BeforeEach(func() {
-			tmpdir = testx.TempDir()
-			uri = testx.Must(url.Parse("postgres://soandso:password@localhost:5432/databasename?sslmode=disable"))
-		})
+		it := func(name string, fn func(t *testing.T)) {
+			t.Run(name, func(t *testing.T) {
+				tmpdir = testx.TempDir(t)
+				uri = testx.Must(url.Parse("postgres://soandso:password@localhost:5432/databasename?sslmode=disable"))
+				fn(t)
+			})
+		}
 
-		AfterEach(func() {
-			Expect(os.RemoveAll(tmpdir)).ToNot(HaveOccurred())
-		})
-
-		It("should write the config to the specified location", func() {
+		it("should write the config to the specified location", func(t *testing.T) {
 			path := filepath.Join(tmpdir, "dummy.config")
 
 			err := Bootstrap(
@@ -132,20 +120,20 @@ var _ = Describe("Configuration", func() {
 				ConfigurationOptionDatabase(uri),
 				ConfigurationOptionRowType("sqlx.Row"),
 			)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			raw, err := os.ReadFile(path)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(string(raw)).To(Equal(exampleBootstrapConfiguration))
+			require.NoError(t, err)
+			require.Equal(t, exampleBootstrapConfiguration, string(raw))
 		})
 
-		It("should error if we can't write to the directory", func() {
+		it("should error if we can't write to the directory", func(t *testing.T) {
 			// disable this test when running as root temporarily. need to fix ci/cd.
 			// essentially this test will not work if root because permissions are ignored.
 			if u := userx.CurrentUserOrDefault(userx.Root()); u.Username == "root" {
 				return
 			}
-			Expect(os.Chmod(tmpdir, 0444)).To(Succeed())
+			require.NoError(t, os.Chmod(tmpdir, 0444))
 			path := filepath.Join(tmpdir, "dir", "dummy.config")
 
 			err := Bootstrap(
@@ -153,10 +141,10 @@ var _ = Describe("Configuration", func() {
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 			)
-			Expect(err).To(MatchError(fmt.Sprintf("failed to make bootstrap directory: mkdir %s: permission denied", filepath.Dir(path))))
+			require.EqualError(t, err, fmt.Sprintf("failed to make bootstrap directory: mkdir %s: permission denied", filepath.Dir(path)))
 		})
 
-		It("should error if uri is invalid", func() {
+		it("should error if uri is invalid", func(t *testing.T) {
 			path := filepath.Join(tmpdir, "dummy.config")
 			uri := &url.URL{
 				Scheme: "postgresq",
@@ -169,10 +157,10 @@ var _ = Describe("Configuration", func() {
 				ConfigurationOptionDriver("github.com/jackc/pgx"),
 				ConfigurationOptionDatabase(uri),
 			)
-			Expect(err).To(MatchError("strconv.Atoi: parsing \"abc123\": invalid syntax"))
+			require.EqualError(t, err, "strconv.Atoi: parsing \"abc123\": invalid syntax")
 		})
 	})
-})
+}
 
 const exampleBootstrapConfiguration = `name: dummy.config
 dialect: postgres

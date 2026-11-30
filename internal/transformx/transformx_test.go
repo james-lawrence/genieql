@@ -1,39 +1,43 @@
 package transformx_test
 
 import (
-	"log"
+	"testing"
 	"unicode"
 
 	. "github.com/james-lawrence/genieql/internal/transformx"
+	"github.com/serenize/snaker"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
-
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/serenize/snaker"
 )
 
-var _ = DescribeTable("Wrap",
-	func(with, in, out string) {
-		r, _, err := transform.String(Wrap(with), in)
-		Expect(err).To(Succeed())
-		Expect(r).To(Equal(out))
-	},
-	Entry("example 1", "'", "hello", "'hello'"),
-)
+func TestWrap(t *testing.T) {
+	for _, c := range []struct {
+		name, with, in, out string
+	}{
+		{"example 1", "'", "hello", "'hello'"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, _, err := transform.String(Wrap(c.with), c.in)
+			require.NoError(t, err)
+			require.Equal(t, c.out, r)
+		})
+	}
+}
 
-var _ = DescribeTable("Full",
-	func(with func(string) string, in, out string) {
-		log.Println("input", len(in))
-		r, _, err := transform.String(Full(with), in)
-		Expect(err).To(Succeed())
-		Expect(r).To(Equal(out))
-	},
-	Entry("example 1", snaker.CamelToSnake, "HelloWorld", "hello_world"),
-	Entry(
-		"example 2 - long input",
-		runes.Map(unicode.ToUpper).String,
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-	),
-)
+func TestFull(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		with    func(string) string
+		in, out string
+	}{
+		{"example 1", snaker.CamelToSnake, "HelloWorld", "hello_world"},
+		{"example 2 - long input", runes.Map(unicode.ToUpper).String, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, _, err := transform.String(Full(c.with), c.in)
+			require.NoError(t, err)
+			require.Equal(t, c.out, r)
+		})
+	}
+}

@@ -9,127 +9,124 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"testing"
 
 	. "github.com/james-lawrence/genieql"
 	"github.com/james-lawrence/genieql/astcodec"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Astutil", func() {
-	Describe("FindTaggedFiles", func() {
+func TestAstutil(t *testing.T) {
+	t.Run("FindTaggedFiles", func(t *testing.T) {
 		var dir string
 
-		BeforeEach(func() {
-			var err error
-			dir, err = os.MkdirTemp("", "genieql-findtaggedfiles-*")
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		AfterEach(func() {
-			os.RemoveAll(dir)
-		})
-
-		writeFile := func(name, content string) {
-			Expect(os.WriteFile(filepath.Join(dir, name), []byte(content), 0600)).To(Succeed())
+		it := func(name string, fn func(t *testing.T)) {
+			t.Run(name, func(t *testing.T) {
+				dir = t.TempDir()
+				fn(t)
+			})
 		}
 
-		It("returns error for nonexistent directory", func() {
+		writeFile := func(t *testing.T, name, content string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0600))
+		}
+
+		it("returns error for nonexistent directory", func(t *testing.T) {
 			_, err := FindTaggedFiles(build.Default, "/nonexistent/path/that/does/not/exist", "foo")
-			Expect(err).To(HaveOccurred())
+			require.Error(t, err)
 		})
 
-		It("returns empty for an empty directory", func() {
+		it("returns empty for an empty directory", func(t *testing.T) {
 			files, err := FindTaggedFiles(build.Default, dir, "foo")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("skips non-.go files", func() {
-			writeFile("readme.txt", "hello")
-			writeFile("data.json", "{}")
+		it("skips non-.go files", func(t *testing.T) {
+			writeFile(t, "readme.txt", "hello")
+			writeFile(t, "data.json", "{}")
 			files, err := FindTaggedFiles(build.Default, dir, "foo")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("skips .go files with no build constraints", func() {
-			writeFile("plain.go", "package example\n")
+		it("skips .go files with no build constraints", func(t *testing.T) {
+			writeFile(t, "plain.go", "package example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("returns a file that requires the single specified tag", func() {
-			writeFile("tagged.go", "//go:build foo\n\npackage example\n")
+		it("returns a file that requires the single specified tag", func(t *testing.T) {
+			writeFile(t, "tagged.go", "//go:build foo\n\npackage example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(ConsistOf("tagged.go"))
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"tagged.go"}, files)
 		})
 
-		It("does not return a file tagged with a different tag", func() {
-			writeFile("other.go", "//go:build bar\n\npackage example\n")
+		it("does not return a file tagged with a different tag", func(t *testing.T) {
+			writeFile(t, "other.go", "//go:build bar\n\npackage example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("returns a file requiring all of multiple specified tags", func() {
-			writeFile("both.go", "//go:build foo && bar\n\npackage example\n")
+		it("returns a file requiring all of multiple specified tags", func(t *testing.T) {
+			writeFile(t, "both.go", "//go:build foo && bar\n\npackage example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo", "bar")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(ConsistOf("both.go"))
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"both.go"}, files)
 		})
 
-		It("does not return a file satisfiable by only one of the specified tags", func() {
-			writeFile("either.go", "//go:build foo || bar\n\npackage example\n")
+		it("does not return a file satisfiable by only one of the specified tags", func(t *testing.T) {
+			writeFile(t, "either.go", "//go:build foo || bar\n\npackage example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo", "bar")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("does not return a file requiring only one tag when multiple are specified", func() {
-			writeFile("single.go", "//go:build foo\n\npackage example\n")
+		it("does not return a file requiring only one tag when multiple are specified", func(t *testing.T) {
+			writeFile(t, "single.go", "//go:build foo\n\npackage example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo", "bar")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(BeEmpty())
+			require.NoError(t, err)
+			require.Empty(t, files)
 		})
 
-		It("returns only files exclusively requiring all specified tags", func() {
-			writeFile("both.go", "//go:build foo && bar\n\npackage example\n")
-			writeFile("single.go", "//go:build foo\n\npackage example\n")
-			writeFile("plain.go", "package example\n")
+		it("returns only files exclusively requiring all specified tags", func(t *testing.T) {
+			writeFile(t, "both.go", "//go:build foo && bar\n\npackage example\n")
+			writeFile(t, "single.go", "//go:build foo\n\npackage example\n")
+			writeFile(t, "plain.go", "package example\n")
 			files, err := FindTaggedFiles(build.Default, dir, "foo", "bar")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(ConsistOf("both.go"))
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"both.go"}, files)
 		})
 	})
 
-	Describe("ExtractFields", func() {
-		It("should extract the fields from the provided ast.Spec", func() {
+	t.Run("ExtractFields", func(t *testing.T) {
+		t.Run("should extract the fields from the provided ast.Spec", func(t *testing.T) {
 			var err error
 			var expr ast.Expr
 
 			expr, err = parser.ParseExpr(emptyStructExpression)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			fields := ExtractFields(typeSpec("empty", expr))
-			Expect(fields.List).To(BeEmpty())
+			require.Empty(t, fields.List)
 
 			expr, err = parser.ParseExpr(structExpression)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			fields = ExtractFields(typeSpec("fields", expr))
-			Expect(fields.List).To(HaveLen(2))
+			require.Len(t, fields.List, 2)
 		})
 	})
 
-	Describe("FilterDeclarations", func() {
-		It("should only locate declarations that match the filter", func() {
+	t.Run("FilterDeclarations", func(t *testing.T) {
+		t.Run("should only locate declarations that match the filter", func(t *testing.T) {
 			fset := token.NewFileSet()
 			examples, err := parser.ParseFile(fset, "examples.go", examples, 0)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			p := ast.Package{
 				Files: map[string]*ast.File{
@@ -138,14 +135,14 @@ var _ = Describe("Astutil", func() {
 			}
 
 			types := FilterType(FilterName("aStruct"), &p)
-			Expect(types).To(HaveLen(1))
-			Expect(types[0].Name.Name).To(Equal("aStruct"))
+			require.Len(t, types, 1)
+			require.Equal(t, "aStruct", types[0].Name.Name)
 		})
 
-		It("should be able to handle self referential types", func() {
+		t.Run("should be able to handle self referential types", func(t *testing.T) {
 			fset := token.NewFileSet()
 			examples, err := parser.ParseFile(fset, "examples.go", examples, 0)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			p := ast.Package{
 				Files: map[string]*ast.File{
@@ -154,78 +151,78 @@ var _ = Describe("Astutil", func() {
 			}
 
 			types := FilterType(FilterName("selfReferential"), &p)
-			Expect(types).To(HaveLen(1))
-			Expect(types[0].Name.Name).To(Equal("selfReferential"))
+			require.Len(t, types, 1)
+			require.Equal(t, "selfReferential", types[0].Name.Name)
 		})
 	})
 
-	Describe("FindUniqueDeclaration", func() {
-		It("should return the declaration if it is unique", func() {
+	t.Run("FindUniqueDeclaration", func(t *testing.T) {
+		t.Run("should return the declaration if it is unique", func(t *testing.T) {
 			fset := token.NewFileSet()
 			p, err := astcodec.LocatePackage("go/ast", ".", build.Default, StrictPackageName("ast"))
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			typ, err := NewUtils(fset).FindUniqueType(FilterName("Package"), p)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(typ.Name.Name).To(Equal("Package"))
+			require.NoError(t, err)
+			require.Equal(t, "Package", typ.Name.Name)
 		})
 
-		It("should return an error if the declaration is ambiguous", func() {
+		t.Run("should return an error if the declaration is ambiguous", func(t *testing.T) {
 			fset := token.NewFileSet()
 
 			p, err := astcodec.LocatePackage("go/ast", ".", build.Default, StrictPackageName("ast"))
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			typ, err := NewUtils(fset).FindUniqueType(FilterName("Package"), p, p)
-			Expect(err).To(BeAssignableToTypeOf(ErrAmbiguousDeclaration{}))
-			Expect(typ).To(Equal(&ast.TypeSpec{}))
+			require.IsType(t, ErrAmbiguousDeclaration{}, err)
+			require.Equal(t, &ast.TypeSpec{}, typ)
 		})
 
-		It("should return an error if the declaration is not found", func() {
+		t.Run("should return an error if the declaration is not found", func(t *testing.T) {
 			fset := token.NewFileSet()
 			p, err := astcodec.LocatePackage("go/ast", ".", build.Default, StrictPackageName("ast"))
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 
 			typ, err := NewUtils(fset).FindUniqueType(FilterName("DoesNotExist"), p)
-			Expect(err).To(Equal(ErrDeclarationNotFound))
-			Expect(typ).To(Equal(&ast.TypeSpec{}))
+			require.Equal(t, ErrDeclarationNotFound, err)
+			require.Equal(t, &ast.TypeSpec{}, typ)
 		})
 	})
 
-	Describe("FilterName", func() {
-		It("should return true iff name matches exactly", func() {
+	t.Run("FilterName", func(t *testing.T) {
+		t.Run("should return true iff name matches exactly", func(t *testing.T) {
 			filter := FilterName("aName")
-			Expect(filter("OtherName")).To(BeFalse())
-			Expect(filter("aName")).To(BeTrue())
+			require.False(t, filter("OtherName"))
+			require.True(t, filter("aName"))
 		})
 	})
 
-	Describe("PrintPackage", func() {
-		It("should return any error that occurred", func() {
+	t.Run("PrintPackage", func(t *testing.T) {
+		t.Run("should return any error that occurred", func(t *testing.T) {
 			fset := token.NewFileSet()
 			pkg, err := astcodec.LocatePackage("go/ast", ".", build.Default, StrictPackageName("ast"))
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			p := ASTPrinter{}
 			w := errWriter{err: fmt.Errorf("boom")}
-			Expect(PrintPackage(p, w, fset, pkg, []string{}, nil)).To(MatchError("failed to print the package header: boom"))
+			require.EqualError(t, PrintPackage(p, w, fset, pkg, []string{}, nil), "failed to print the package header: boom")
 		})
 
-		It("should write out the package name and the preface", func() {
+		t.Run("should write out the package name and the preface", func(t *testing.T) {
 			fset := token.NewFileSet()
 			pkg, err := astcodec.LocatePackage("go/ast", ".", build.Default, StrictPackageName("ast"))
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			pkg.Imports = nil
 
 			p := ASTPrinter{}
 			w := bytes.NewBuffer([]byte{})
-			Expect(PrintPackage(p, w, fset, pkg, []string{}, nil)).ToNot(HaveOccurred())
-			Expect(w.String()).To(Equal(fmt.Sprintf("package ast\n%s\n\n", fmt.Sprintf(Preface, ""))))
+			require.NoError(t, PrintPackage(p, w, fset, pkg, []string{}, nil))
+			require.Equal(t, fmt.Sprintf("package ast\n%s\n\n", fmt.Sprintf(Preface, "")), w.String())
 		})
 	})
 
-	Describe("ASTPrinter", func() {
-		Describe("FprintAST", func() {
-			It("should print the ast node into the buffer", func() {
+	t.Run("ASTPrinter", func(t *testing.T) {
+		t.Run("FprintAST", func(t *testing.T) {
+			t.Run("should print the ast node into the buffer", func(t *testing.T) {
 				pkg := &ast.File{
 					Name: &ast.Ident{
 						Name: "example",
@@ -235,48 +232,48 @@ var _ = Describe("Astutil", func() {
 				fset := token.NewFileSet()
 				dst := bytes.NewBuffer([]byte{})
 				p.FprintAST(dst, fset, pkg)
-				Expect(p.Err()).ToNot(HaveOccurred())
-				Expect(dst.String()).To(Equal("package example\n"))
+				require.NoError(t, p.Err())
+				require.Equal(t, "package example\n", dst.String())
 			})
 		})
 
-		Describe("Fprintln", func() {
-			It("should print the provided elements into the buffer", func() {
+		t.Run("Fprintln", func(t *testing.T) {
+			t.Run("should print the provided elements into the buffer", func(t *testing.T) {
 				p := ASTPrinter{}
 				dst := bytes.NewBuffer([]byte{})
 				p.Fprintln(dst, "Hello", "World")
-				Expect(p.Err()).ToNot(HaveOccurred())
-				Expect(dst.String()).To(Equal("Hello World\n"))
+				require.NoError(t, p.Err())
+				require.Equal(t, "Hello World\n", dst.String())
 			})
 		})
 
-		Describe("Fprintf", func() {
-			It("should print the formatted string into the buffer", func() {
+		t.Run("Fprintf", func(t *testing.T) {
+			t.Run("should print the formatted string into the buffer", func(t *testing.T) {
 				p := ASTPrinter{}
 				dst := bytes.NewBuffer([]byte{})
 				p.Fprintf(dst, "Hello %s\n", "World")
-				Expect(p.Err()).ToNot(HaveOccurred())
-				Expect(dst.String()).To(Equal("Hello World\n"))
+				require.NoError(t, p.Err())
+				require.Equal(t, "Hello World\n", dst.String())
 			})
 		})
 
-		Describe("Err", func() {
-			It("should return the first error that occurred", func() {
+		t.Run("Err", func(t *testing.T) {
+			t.Run("should return the first error that occurred", func(t *testing.T) {
 				p := ASTPrinter{}
 				w1 := errWriter{err: fmt.Errorf("boom1")}
 				w2 := errWriter{err: fmt.Errorf("boom2")}
 				p.Fprintln(w1, "Hello World 1")
 				p.Fprintln(w2, "Hello World 2")
-				Expect(p.Err()).To(MatchError("boom1"))
+				require.EqualError(t, p.Err(), "boom1")
 			})
 		})
 	})
 
-	Describe("RetrieveBasicLiteralString", func() {
-		It("should locate the value of the basic literal", func() {
+	t.Run("RetrieveBasicLiteralString", func(t *testing.T) {
+		t.Run("should locate the value of the basic literal", func(t *testing.T) {
 			fset := token.NewFileSet()
 			examples, err := parser.ParseFile(fset, "examples.go", examples, 0)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			p := ast.Package{
 				Files: map[string]*ast.File{
 					"examples1.go": examples,
@@ -284,14 +281,14 @@ var _ = Describe("Astutil", func() {
 			}
 
 			value, err := RetrieveBasicLiteralString(FilterName("aConstant"), &p)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(value).To(Equal("constant string"))
+			require.NoError(t, err)
+			require.Equal(t, "constant string", value)
 		})
 
-		It("should return an error when the literal cannot be found", func() {
+		t.Run("should return an error when the literal cannot be found", func(t *testing.T) {
 			fset := token.NewFileSet()
 			examples, err := parser.ParseFile(fset, "examples.go", examples, 0)
-			Expect(err).ToNot(HaveOccurred())
+			require.NoError(t, err)
 			p := ast.Package{
 				Files: map[string]*ast.File{
 					"examples1.go": examples,
@@ -299,11 +296,11 @@ var _ = Describe("Astutil", func() {
 			}
 
 			value, err := RetrieveBasicLiteralString(FilterName("aStruct"), &p)
-			Expect(err).To(Equal(ErrBasicLiteralNotFound))
-			Expect(value).To(Equal(""))
+			require.Equal(t, ErrBasicLiteralNotFound, err)
+			require.Equal(t, "", value)
 		})
 	})
-})
+}
 
 type errWriter struct {
 	err error

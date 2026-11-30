@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"github.com/james-lawrence/genieql"
 	"github.com/james-lawrence/genieql/astcodec"
@@ -16,11 +17,10 @@ import (
 
 	. "github.com/james-lawrence/genieql/internal/postgresql"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Scanner", func() {
+func TestScanner(t *testing.T) {
 	pkg := &build.Package{
 		Name: "example",
 		Dir:  ".fixtures",
@@ -37,14 +37,23 @@ var _ = Describe("Scanner", func() {
 
 	driver := testx.Must(genieql.LookupDriver(drivers.PGX))
 
-	DescribeTable("should build scanners with only the specified outputs",
-		func(definition, fixture string, options ...generators.ScannerOption) {
+	for _, c := range []struct {
+		name, definition, fixture string
+		options                   []generators.ScannerOption
+	}{
+		{"int", `package example; type Int func(arg1 int)`, ".fixtures/scanners/int.go", []generators.ScannerOption{generators.ScannerOptionOutputMode(generators.ModeStatic)}},
+		{"bool", `package example; type Bool func(arg1 bool)`, ".fixtures/scanners/bool.go", []generators.ScannerOption{generators.ScannerOptionOutputMode(generators.ModeStatic)}},
+		{"json", `package example; type JSON func(arg1 json.RawMessage)`, ".fixtures/scanners/json.go", []generators.ScannerOption{generators.ScannerOptionOutputMode(generators.ModeStatic | generators.ModeInterface)}},
+		{"net.IPNet", `package example; type IPNet func(arg1 net.IPNet)`, ".fixtures/scanners/ipnet.go", []generators.ScannerOption{generators.ScannerOptionOutputMode(generators.ModeStatic | generators.ModeInterface)}},
+		{"[]net.IPNet", `package example; type IPNetArray func(arg1 []net.IPNet)`, ".fixtures/scanners/ipnet_array.go", []generators.ScannerOption{generators.ScannerOptionOutputMode(generators.ModeStatic | generators.ModeInterface)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 			fset := token.NewFileSet()
 
-			node, err := parser.ParseFile(fset, "generated", definition, 0)
-			Expect(err).To(Succeed())
+			node, err := parser.ParseFile(fset, "generated", c.definition, 0)
+			require.NoError(t, err)
 
 			soc := generators.ScannerOptionContext(generators.Context{
 				Configuration:  config,
@@ -56,66 +65,15 @@ var _ = Describe("Scanner", func() {
 
 			buffer.WriteString("package generated\n\n")
 			for _, d := range genieql.SelectFuncType(genieql.FindTypes(node)...) {
-				for _, g := range generators.ScannerFromGenDecl(d, append(options, soc)...) {
-					Expect(g.Generate(buffer)).To(Succeed())
+				for _, g := range generators.ScannerFromGenDecl(d, append(c.options, soc)...) {
+					require.NoError(t, g.Generate(buffer))
 					buffer.WriteString("\n")
 				}
 			}
-			expected, err := os.ReadFile(fixture)
-			Expect(err).To(Succeed())
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).To(Succeed())
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		Entry("int",
-			`package example; type Int func(arg1 int)`,
-			".fixtures/scanners/int.go",
-			generators.ScannerOptionOutputMode(generators.ModeStatic),
-		),
-		Entry("bool",
-			`package example; type Bool func(arg1 bool)`,
-			".fixtures/scanners/bool.go",
-			generators.ScannerOptionOutputMode(generators.ModeStatic),
-		),
-		Entry("json",
-			`package example; type JSON func(arg1 json.RawMessage)`,
-			".fixtures/scanners/json.go",
-			generators.ScannerOptionOutputMode(generators.ModeStatic|generators.ModeInterface),
-		),
-		Entry("net.IPNet",
-			`package example; type IPNet func(arg1 net.IPNet)`,
-			".fixtures/scanners/ipnet.go",
-			generators.ScannerOptionOutputMode(generators.ModeStatic|generators.ModeInterface),
-		),
-
-		Entry("[]net.IPNet",
-			`package example; type IPNetArray func(arg1 []net.IPNet)`,
-			".fixtures/scanners/ipnet_array.go",
-			generators.ScannerOptionOutputMode(generators.ModeStatic|generators.ModeInterface),
-		),
-		// Type:      "pgtype.Macaddr",
-		// Type:      "pgtype.Name",
-		// Type:      "pgtype.Inet",
-		// Type:      "pgtype.Numeric",
-		// Type:      "pgtype.Bytea",
-		// Type:      "pgtype.Bit",
-		// Type:      "pgtype.Varbit",
-		// Type:      "pgtype.Bool",
-		// Type:      "pgtype.Float4",
-		// Type:      "pgtype.Float8",
-		// Type:      "pgtype.Int2",
-		// Type:      "pgtype.Int2Array",
-		// Type:      "pgtype.Int4",
-		// Type:      "pgtype.Int4Array",
-		// Type:      "pgtype.Int8",
-		// Type:      "pgtype.Int8Array",
-		// Type:      "pgtype.Text",
-		// Type:      "pgtype.Varchar",
-		// Type:      "pgtype.BPChar",
-		// Type:      "pgtype.Date",
-		// Type:      "pgtype.Timestamp",
-		// Type:      "pgtype.Timestamptz",
-		// Type:      "pgtype.Interval",
-		// Type:      "pgtype.UUID",
-		// Type:      "pgtype.UUIDArray",
-	)
-})
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
+}

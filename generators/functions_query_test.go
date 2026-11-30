@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"testing"
 
 	"github.com/james-lawrence/genieql"
 
@@ -16,16 +17,14 @@ import (
 	"github.com/james-lawrence/genieql/buildx"
 	"github.com/james-lawrence/genieql/dialects"
 	"github.com/james-lawrence/genieql/internal/drivers"
-	"github.com/james-lawrence/genieql/internal/errorsx"
 	_ "github.com/james-lawrence/genieql/internal/postgresql"
 
 	. "github.com/james-lawrence/genieql/generators"
 
-	"github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = ginkgo.Describe("Query Functions", func() {
+func TestQueryFunctions(t *testing.T) {
 	bctx := build.Default
 	bctx.Dir = "."
 
@@ -47,7 +46,7 @@ var _ = ginkgo.Describe("Query Functions", func() {
 	)
 
 	driver, err := genieql.LookupDriver(drivers.StandardLib)
-	errorsx.MaybePanic(err)
+	require.NoError(t, err)
 
 	exampleScanner := &ast.FuncDecl{
 		Name: ast.NewIdent("StaticExampleScanner"),
@@ -77,8 +76,25 @@ var _ = ginkgo.Describe("Query Functions", func() {
 		},
 	}
 
-	ginkgo.DescribeTable("build a query function from a function prototype",
-		func(prototype, fixture string, options ...QueryFunctionOption) {
+	for _, c := range []struct {
+		name, prototype, fixture string
+		options                  []QueryFunctionOption
+	}{
+		{"example 1 - with static query function", "package example; type queryFunction1 func(q sqlx.Queryer, arg1 int) StaticExampleScanner", ".fixtures/functions-query/output1.go", []QueryFunctionOption{QFOBuiltinQueryFromString(`SELECT * FROM example WHERE id = $1`)}},
+		{"example 2 - with static query function", `package example
+// genieql.options: query-literal=SELECT * FROM example WHERE id = $1
+type queryFunction1 func(q sqlx.Queryer, arg1 int) StaticExampleScanner`, ".fixtures/functions-query/output1.go", nil},
+		{"example 3 - allow provided query parameter", "package example; type queryFunction2 func(q sqlx.Queryer, arg1 int) StaticExampleScanner", ".fixtures/functions-query/output2.go", nil},
+		{"example 4 - alternate scanner function support", "package example; type queryFunction3 func(q sqlx.Queryer, arg1 int) StaticExampleRowScanner", ".fixtures/functions-query/output3.go", nil},
+		{"example 5 - ellipsis support", "package example; type queryFunction4 func(q sqlx.Queryer, params ...interface{}) StaticExampleRowScanner", ".fixtures/functions-query/output4.go", nil},
+		{"example 6 - normalized parameter names", "package example; type queryFunction5 func(q sqlx.Queryer, UUIDArgument int, CamelcaseArgument int, snakecase_argument int, UPPERCASE_ARGUMENT int, lowercase_argument int) StaticExampleRowScanner", ".fixtures/functions-query/output5.go", nil},
+		{"example 7 - structure parameter", "package example; type queryFunction8 func(q sqlx.Queryer, arg1 StructA) StaticExampleScanner", ".fixtures/functions-query/output8.go", nil},
+		{"example 8 - structure pointer parameter", "package example; type queryFunction9 func(q sqlx.Queryer, arg1 *StructA) StaticExampleScanner", ".fixtures/functions-query/output9.go", nil},
+		{"example 9 - parameter named query", `package example
+// genieql.options: query-literal=SELECT * FROM example WHERE id = $1
+type queryFunction10 func(q sqlx.Queryer, query int) StaticExampleScanner`, ".fixtures/functions-query/output10.go", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 			ctx := Context{
@@ -90,76 +106,42 @@ var _ = ginkgo.Describe("Query Functions", func() {
 				Driver:         driver,
 			}
 
-			file, err := parser.ParseFile(ctx.FileSet, "prototypes.go", prototype, parser.ParseComments)
-			Expect(err).ToNot(HaveOccurred())
+			file, err := parser.ParseFile(ctx.FileSet, "prototypes.go", c.prototype, parser.ParseComments)
+			require.NoError(t, err)
 
 			buffer.WriteString("package example\n\n")
 			for _, decl := range genieql.FindTypes(file) {
-				gen := genieql.MultiGenerate(NewQueryFunctionFromGenDecl(ctx, decl, options...)...)
-				Expect(gen.Generate(buffer)).ToNot(HaveOccurred())
+				gen := genieql.MultiGenerate(NewQueryFunctionFromGenDecl(ctx, decl, c.options...)...)
+				require.NoError(t, gen.Generate(buffer))
 			}
 			buffer.WriteString("\n")
 
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
 
-			expected, err := os.ReadFile(fixture)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		ginkgo.Entry(
-			"example 1 - with static query function",
-			"package example; type queryFunction1 func(q sqlx.Queryer, arg1 int) StaticExampleScanner",
-			".fixtures/functions-query/output1.go",
-			QFOBuiltinQueryFromString(`SELECT * FROM example WHERE id = $1`),
-		),
-		ginkgo.Entry(
-			"example 2 - with static query function",
-			`package example
-// genieql.options: query-literal=SELECT * FROM example WHERE id = $1
-type queryFunction1 func(q sqlx.Queryer, arg1 int) StaticExampleScanner`,
-			".fixtures/functions-query/output1.go",
-		),
-		ginkgo.Entry(
-			"example 3 - allow provided query parameter",
-			"package example; type queryFunction2 func(q sqlx.Queryer, arg1 int) StaticExampleScanner",
-			".fixtures/functions-query/output2.go",
-		),
-		ginkgo.Entry(
-			"example 4 - alternate scanner function support",
-			"package example; type queryFunction3 func(q sqlx.Queryer, arg1 int) StaticExampleRowScanner",
-			".fixtures/functions-query/output3.go",
-		),
-		ginkgo.Entry(
-			"example 5 - ellipsis support",
-			"package example; type queryFunction4 func(q sqlx.Queryer, params ...interface{}) StaticExampleRowScanner",
-			".fixtures/functions-query/output4.go",
-		),
-		ginkgo.Entry(
-			"example 6 - normalized parameter names",
-			"package example; type queryFunction5 func(q sqlx.Queryer, UUIDArgument int, CamelcaseArgument int, snakecase_argument int, UPPERCASE_ARGUMENT int, lowercase_argument int) StaticExampleRowScanner",
-			".fixtures/functions-query/output5.go",
-		),
-		ginkgo.Entry(
-			"example 7 - structure parameter",
-			"package example; type queryFunction8 func(q sqlx.Queryer, arg1 StructA) StaticExampleScanner",
-			".fixtures/functions-query/output8.go",
-		),
-		ginkgo.Entry(
-			"example 8 - structure pointer parameter",
-			"package example; type queryFunction9 func(q sqlx.Queryer, arg1 *StructA) StaticExampleScanner",
-			".fixtures/functions-query/output9.go",
-		),
-		ginkgo.Entry(
-			"example 9 - parameter named query",
-			`package example
-// genieql.options: query-literal=SELECT * FROM example WHERE id = $1
-type queryFunction10 func(q sqlx.Queryer, query int) StaticExampleScanner`,
-			".fixtures/functions-query/output10.go",
-		),
-	)
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
 
-	ginkgo.DescribeTable("build a query function from a function prototype",
-		func(prototype, fixture string, options ...QueryFunctionOption) {
+	for _, c := range []struct {
+		name, prototype, fixture string
+		options                  []QueryFunctionOption
+	}{
+		{"example 1 - should handle a basic literal query", `package example; func queryFunction1(q sqlx.Queryer, arg1 int) StaticExampleScanner {
+	const query = ` + "`SELECT * FROM example WHERE id = $1`" + `
+	return nil
+}`, ".fixtures/functions-query/output1.go", nil},
+		{"example 2 - should handle a query referenced by an ident query", `package example; func queryFunction6(q sqlx.Queryer, arg1 int) StaticExampleScanner {
+	var query = HelloWorld
+	return nil
+}`, ".fixtures/functions-query/output6.go", nil},
+		{"example 3 - should handle a query referencing another package ident.", `package example; func queryFunction7(q sqlx.Queryer, arg1 int) StaticExampleScanner {
+	var query = mypkg.HelloWorld
+	return nil
+}`, ".fixtures/functions-query/output7.go", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 			ctx := Context{
@@ -170,50 +152,48 @@ type queryFunction10 func(q sqlx.Queryer, query int) StaticExampleScanner`,
 				Driver:         driver,
 			}
 
-			file, err := parser.ParseFile(ctx.FileSet, "prototypes.go", prototype, parser.ParseComments)
-			Expect(err).ToNot(HaveOccurred())
+			file, err := parser.ParseFile(ctx.FileSet, "prototypes.go", c.prototype, parser.ParseComments)
+			require.NoError(t, err)
 
 			buffer.WriteString("package example\n\n")
 			for _, decl := range genieql.FindFunc(file) {
-				gen := NewQueryFunctionFromFuncDecl(ctx, decl, options...)
-				Expect(gen.Generate(buffer)).ToNot(HaveOccurred())
+				gen := NewQueryFunctionFromFuncDecl(ctx, decl, c.options...)
+				require.NoError(t, gen.Generate(buffer))
 			}
 			buffer.WriteString("\n")
 
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
 
-			expected, err := os.ReadFile(fixture)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		ginkgo.Entry(
-			"example 1 - should handle a basic literal query",
-			`package example; func queryFunction1(q sqlx.Queryer, arg1 int) StaticExampleScanner {
-	const query = `+"`SELECT * FROM example WHERE id = $1`"+`
-	return nil
-}`,
-			".fixtures/functions-query/output1.go",
-		),
-		ginkgo.Entry(
-			"example 2 - should handle a query referenced by an ident query",
-			`package example; func queryFunction6(q sqlx.Queryer, arg1 int) StaticExampleScanner {
-	var query = HelloWorld
-	return nil
-}`,
-			".fixtures/functions-query/output6.go",
-		),
-		ginkgo.Entry(
-			"example 3 - should handle a query referencing another package ident.",
-			`package example; func queryFunction7(q sqlx.Queryer, arg1 int) StaticExampleScanner {
-	var query = mypkg.HelloWorld
-	return nil
-}`,
-			".fixtures/functions-query/output7.go",
-		),
-	)
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
 
-	ginkgo.DescribeTable("build a query function based on the options",
-		func(fixture string, options ...QueryFunctionOption) {
+	for _, c := range []struct {
+		name, fixture string
+		options       []QueryFunctionOption
+	}{
+		{"example 1", ".fixtures/functions-query/output1.go", []QueryFunctionOption{QFOName("queryFunction1"), QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))), QFOScanner(exampleScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOBuiltinQueryFromString("SELECT * FROM example WHERE id = $1")}},
+		{"example 2", ".fixtures/functions-query/output2.go", []QueryFunctionOption{QFOName("queryFunction2"), QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))), QFOScanner(exampleScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOQueryerFunction(ast.NewIdent("Query"))}},
+		{"example 3 - use alternate scanner", ".fixtures/functions-query/output3.go", []QueryFunctionOption{QFOName("queryFunction3"), QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))), QFOScanner(exampleRowScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer"))}},
+		{"example 4 - ellipsis support", ".fixtures/functions-query/output4.go", []QueryFunctionOption{QFOName("queryFunction4"), QFOSharedParameters(astutil.Field(&ast.Ellipsis{Elt: &ast.InterfaceType{Methods: &ast.FieldList{}}}, ast.NewIdent("params"))), QFOScanner(exampleRowScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOQueryerFunction(ast.NewIdent("QueryRow"))}},
+		{"example 5 - normalizing parameter names", ".fixtures/functions-query/output5.go", []QueryFunctionOption{QFOName("queryFunction5"), QFOSharedParameters(
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("UUIDArgument")),
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("CamelcaseArgument")),
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("snakecase_argument")),
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("UPPERCASE_ARGUMENT")),
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("lowercase_argument")),
+		), QFOScanner(exampleRowScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOQueryerFunction(ast.NewIdent("QueryRow"))}},
+		{"example 6 - reserved word in parameters", ".fixtures/functions-query/output11.go", []QueryFunctionOption{QFOName("queryFunction11"), QFOSharedParameters(
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("type")),
+			astutil.Field(ast.NewIdent("int"), ast.NewIdent("func")),
+		), QFOScanner(exampleRowScanner), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOQueryerFunction(ast.NewIdent("QueryRow"))}},
+		{"example 7 - ignored fields on structure", ".fixtures/functions-query/output12.go", []QueryFunctionOption{QFOName("queryFunction12"), QFOSharedParameters(
+			astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("arg")),
+		), QFOScanner(exampleRowScanner), QFOIgnore("g"), QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")), QFOQueryerFunction(ast.NewIdent("QueryRow"))}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			buffer := bytes.NewBuffer([]byte{})
 			formatted := bytes.NewBuffer([]byte{})
 
@@ -225,88 +205,14 @@ type queryFunction10 func(q sqlx.Queryer, query int) StaticExampleScanner`,
 				Driver:         driver,
 			}
 			buffer.WriteString("package example\n\n")
-			Expect(NewQueryFunction(ctx, options...).Generate(buffer)).ToNot(HaveOccurred())
+			require.NoError(t, NewQueryFunction(ctx, c.options...).Generate(buffer))
 			buffer.WriteString("\n")
 
-			Expect(astcodec.FormatOutput(formatted, buffer.Bytes())).ToNot(HaveOccurred())
+			require.NoError(t, astcodec.FormatOutput(formatted, buffer.Bytes()))
 
-			expected, err := os.ReadFile(fixture)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(formatted.String()).To(Equal(string(expected)))
-		},
-		ginkgo.Entry(
-			"example 1",
-			".fixtures/functions-query/output1.go",
-			QFOName("queryFunction1"),
-			QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))),
-			QFOScanner(exampleScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOBuiltinQueryFromString("SELECT * FROM example WHERE id = $1"),
-		),
-		ginkgo.Entry(
-			"example 2",
-			".fixtures/functions-query/output2.go",
-			QFOName("queryFunction2"),
-			QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))),
-			QFOScanner(exampleScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOQueryerFunction(ast.NewIdent("Query")),
-		),
-		ginkgo.Entry(
-			"example 3 - use alternate scanner",
-			".fixtures/functions-query/output3.go",
-			QFOName("queryFunction3"),
-			QFOSharedParameters(astutil.Field(ast.NewIdent("int"), ast.NewIdent("arg1"))),
-			QFOScanner(exampleRowScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-		),
-		ginkgo.Entry(
-			"example 4 - ellipsis support",
-			".fixtures/functions-query/output4.go",
-			QFOName("queryFunction4"),
-			QFOSharedParameters(astutil.Field(&ast.Ellipsis{Elt: &ast.InterfaceType{Methods: &ast.FieldList{}}}, ast.NewIdent("params"))),
-			QFOScanner(exampleRowScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOQueryerFunction(ast.NewIdent("QueryRow")),
-		),
-		ginkgo.Entry(
-			"example 5 - normalizing parameter names",
-			".fixtures/functions-query/output5.go",
-			QFOName("queryFunction5"),
-			QFOSharedParameters(
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("UUIDArgument")),
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("CamelcaseArgument")),
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("snakecase_argument")),
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("UPPERCASE_ARGUMENT")),
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("lowercase_argument")),
-			),
-			QFOScanner(exampleRowScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOQueryerFunction(ast.NewIdent("QueryRow")),
-		),
-		ginkgo.Entry(
-			"example 6 - reserved word in parameters",
-			".fixtures/functions-query/output11.go",
-			QFOName("queryFunction11"),
-			QFOSharedParameters(
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("type")),
-				astutil.Field(ast.NewIdent("int"), ast.NewIdent("func")),
-			),
-			QFOScanner(exampleRowScanner),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOQueryerFunction(ast.NewIdent("QueryRow")),
-		),
-		ginkgo.Entry(
-			"example 7 - ignored fields on structure",
-			".fixtures/functions-query/output12.go",
-			QFOName("queryFunction12"),
-			QFOSharedParameters(
-				astutil.Field(ast.NewIdent("StructA"), ast.NewIdent("arg")),
-			),
-			QFOScanner(exampleRowScanner),
-			QFOIgnore("g"),
-			QFOQueryer("q", astutil.MustParseExpr(token.NewFileSet(), "sqlx.Queryer")),
-			QFOQueryerFunction(ast.NewIdent("QueryRow")),
-		),
-	)
-})
+			expected, err := os.ReadFile(c.fixture)
+			require.NoError(t, err)
+			require.Equal(t, string(expected), formatted.String())
+		})
+	}
+}

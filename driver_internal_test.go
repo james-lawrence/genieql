@@ -2,48 +2,48 @@ package genieql
 
 import (
 	"reflect"
+	"testing"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("Driver", func() {
-	Describe("driverRegistry", func() {
-		Describe("RegisterDriver", func() {
-			It("should err if the driver is already registered", func() {
+func TestDriver(t *testing.T) {
+	t.Run("driverRegistry", func(t *testing.T) {
+		t.Run("RegisterDriver", func(t *testing.T) {
+			t.Run("should err if the driver is already registered", func(t *testing.T) {
 				driver := testDriver{}
 				reg := driverRegistry{}
-				Expect(reg.RegisterDriver("testDriver", driver)).ToNot(HaveOccurred())
-				Expect(reg.RegisterDriver("testDriver", driver)).To(MatchError(ErrDuplicateDriver))
+				require.NoError(t, reg.RegisterDriver("testDriver", driver))
+				require.ErrorIs(t, reg.RegisterDriver("testDriver", driver), ErrDuplicateDriver)
 			})
 
-			It("should register a driver", func() {
+			t.Run("should register a driver", func(t *testing.T) {
 				driver := testDriver{}
 				reg := driverRegistry{}
-				Expect(reg.RegisterDriver("testDriver", driver)).ToNot(HaveOccurred())
+				require.NoError(t, reg.RegisterDriver("testDriver", driver))
 			})
 		})
 
-		Describe("LookupDriver", func() {
-			It("should err if the driver is not registered", func() {
+		t.Run("LookupDriver", func(t *testing.T) {
+			t.Run("should err if the driver is not registered", func(t *testing.T) {
 				reg := driverRegistry{}
 				driver, err := reg.LookupDriver("testDriver")
-				Expect(driver).To(BeNil())
-				Expect(err).To(MatchError("requested driver is not registered: 'testDriver'"))
+				require.Nil(t, driver)
+				require.EqualError(t, err, "requested driver is not registered: 'testDriver'")
 			})
 
-			It("should return the driver if its been registered", func() {
+			t.Run("should return the driver if its been registered", func(t *testing.T) {
 				driverName := "testDriver"
 				driver := testDriver{}
 				reg := driverRegistry{}
-				Expect(reg.RegisterDriver(driverName, driver)).ToNot(HaveOccurred())
+				require.NoError(t, reg.RegisterDriver(driverName, driver))
 				foundDriver, err := reg.LookupDriver(driverName)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(foundDriver).To(Equal(driver))
+				require.NoError(t, err)
+				require.Equal(t, driver, foundDriver)
 			})
 		})
 	})
-})
+}
 
 type testDriver struct{}
 

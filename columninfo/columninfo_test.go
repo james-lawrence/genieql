@@ -1,75 +1,74 @@
 package columninfo_test
 
 import (
+	"testing"
 	"unicode"
 
 	"github.com/james-lawrence/genieql"
 	. "github.com/james-lawrence/genieql/columninfo"
 	"github.com/james-lawrence/genieql/internal/transformx"
+	"github.com/serenize/snaker"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
-
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/serenize/snaker"
 )
 
-var _ = Describe("Rename", func() {
-	DescribeTable("Examples",
-		func(c genieql.ColumnInfo, m transform.Transformer, expected string) {
-			r, err := Rename(c, m)
-			Expect(err).To(Succeed())
-			Expect(r).To(Equal(expected))
-		},
-		Entry(
+func TestRename(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		column   genieql.ColumnInfo
+		m        transform.Transformer
+		expected string
+	}{
+		{
 			"example 1 - lowercase",
 			genieql.ColumnInfo{
 				Name: "FOOBAR",
 			},
 			runes.Map(unicode.ToLower),
 			"foobar",
-		),
-		Entry(
+		},
+		{
 			"example 2 - uppercase",
 			genieql.ColumnInfo{
 				Name: "foobar",
 			},
 			runes.Map(unicode.ToUpper),
 			"FOOBAR",
-		),
-		Entry(
+		},
+		{
 			"example 3 - snakecase",
 			genieql.ColumnInfo{
 				Name: "FooBar",
 			},
 			transformx.Full(snaker.CamelToSnake),
 			"foo_bar",
-		),
-		Entry(
+		},
+		{
 			"example 4 - camelcase",
 			genieql.ColumnInfo{
 				Name: "foo_bar",
 			},
 			transformx.Full(snaker.SnakeToCamel),
 			"FooBar",
-		),
-		Entry(
+		},
+		{
 			"example 5 - quoted",
 			genieql.ColumnInfo{
 				Name: "foo",
 			},
 			transformx.Wrap("\""),
 			"\"foo\"",
-		),
-		Entry(
+		},
+		{
 			"example 6 - prefixed",
 			genieql.ColumnInfo{
 				Name: "bar",
 			},
 			transformx.Prefix("foo."),
 			"foo.bar",
-		),
-		Entry(
+		},
+		{
 			"example 7 - camel cased, quoted, prefixed",
 			genieql.ColumnInfo{
 				Name: "foo_bar",
@@ -80,14 +79,20 @@ var _ = Describe("Rename", func() {
 				transformx.Prefix("\"prefix\"."),
 			),
 			"\"prefix\".\"FooBar\"",
-		),
-		Entry(
+		},
+		{
 			"example 8 - camelcase",
 			genieql.ColumnInfo{
 				Name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			},
 			transformx.Full(snaker.SnakeToCamel),
 			"Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		),
-	)
-})
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := Rename(c.column, c.m)
+			require.NoError(t, err)
+			require.Equal(t, c.expected, r)
+		})
+	}
+}
