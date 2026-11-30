@@ -37,35 +37,26 @@ func main() {
 	ctx, done := context.WithTimeout(context.Background(), egenv.TTL())
 	defer done()
 
-	c1 := eg.Container("genieql.ubuntu")
-
 	err := eg.Perform(
 		ctx,
 		eggit.AutoClone,
-		eg.Build(
-			c1.BuildFromFile(".eg/Containerfile"),
+		egpostgresql.Auto,
+		Setup,
+		Generate,
+		eggolang.AutoCompile(
+			eggolang.CompileOption.BuildOptions(
+				eggolang.Build(
+					eggolang.BuildOption.Tags("genieql.duckdb"),
+				),
+			),
 		),
-		eg.Module(
-			ctx,
-			c1,
-			egpostgresql.Auto,
-			Setup,
-			Generate,
-			eggolang.AutoCompile(
-				eggolang.CompileOption.BuildOptions(
-					eggolang.Build(
-						eggolang.BuildOption.Tags("genieql.duckdb"),
-					),
+		eggolang.AutoTest(
+			eggolang.TestOption.BuildOptions(
+				eggolang.Build(
+					eggolang.BuildOption.Tags("genieql.duckdb"),
 				),
 			),
-			eggolang.AutoTest(
-				eggolang.TestOption.BuildOptions(
-					eggolang.Build(
-						eggolang.BuildOption.Tags("genieql.duckdb"),
-					),
-				),
-				eggolang.TestOption.Verbose(true),
-			),
+			eggolang.TestOption.Verbose(true),
 		),
 	)
 
