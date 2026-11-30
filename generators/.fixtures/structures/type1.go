@@ -8,9 +8,9 @@ type MyStruct struct {
 	Field2        *string
 	Field3        bool
 	Field4        *bool
-	Field5        int
-	Field6        *int
+	Field5        int32
+	Field6        *int32
 	Field7        time.Time
 	Field8        *time.Time
-	Unmappedfield int
+	Unmappedfield int32
 }

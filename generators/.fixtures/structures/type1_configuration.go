@@ -8,9 +8,9 @@ type Lowercase struct {
 	field2        *string
 	field3        bool
 	field4        *bool
-	field5        int
-	field6        *int
+	field5        int32
+	field6        *int32
 	field7        time.Time
 	field8        *time.Time
-	unmappedfield int
+	unmappedfield int32
 }
