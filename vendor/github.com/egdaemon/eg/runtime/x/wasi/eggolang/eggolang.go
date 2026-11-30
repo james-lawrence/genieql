@@ -4,91 +4,177 @@ import (
 	"context"
 	"fmt"
 	"go/build"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	_eg "github.com/egdaemon/eg"
+	"github.com/egdaemon/eg/internal/bytesx"
 	"github.com/egdaemon/eg/internal/contextx"
+	"github.com/egdaemon/eg/internal/coverage"
 	"github.com/egdaemon/eg/internal/coverage/golangcov"
 	"github.com/egdaemon/eg/internal/envx"
 	"github.com/egdaemon/eg/internal/errorsx"
 	"github.com/egdaemon/eg/internal/langx"
 	"github.com/egdaemon/eg/internal/md5x"
+	"github.com/egdaemon/eg/internal/memlimitx"
 	"github.com/egdaemon/eg/internal/modfilex"
 	"github.com/egdaemon/eg/internal/slicesx"
 	"github.com/egdaemon/eg/internal/stringsx"
 	"github.com/egdaemon/eg/internal/timex"
-	"github.com/egdaemon/eg/interp/events"
 	"github.com/egdaemon/eg/runtime/wasi/eg"
 	"github.com/egdaemon/eg/runtime/wasi/egenv"
-	"github.com/egdaemon/eg/runtime/wasi/egunsafe/fficoverage"
 	"github.com/egdaemon/eg/runtime/wasi/shell"
 )
 
-var BuildOption = boption(nil)
-
-type buildOption struct {
-	flags   []string
-	environ []string
-	bctx    build.Context
-	timeout time.Duration
+type config struct {
+	flags       []string
+	environ     []string
+	bctx        build.Context
+	timeout     time.Duration
+	coverage    string // coverage mode, test only.
+	count       string // test only.
+	randomize   string // test only.
+	verbose     string // test only.
+	parallelism uint   // test only. maximum number of concurrent builds (-p), at least 1 (zero only for an unset config).
 }
 
-type boption func(*buildOption)
+type option = func(*config)
+type options []option
+
+func New() options {
+	return options(nil)
+}
 
 // provide a timeout for the command.
-func (boption) Timeout(d time.Duration) boption {
-	return func(o *buildOption) {
+func (t options) Timeout(d time.Duration) options {
+	return append(t, func(o *config) {
 		o.timeout = d
-	}
+	})
 }
 
 // enable debug flag
-func (boption) Debug(b bool) boption {
-	return func(o *buildOption) {
+func (t options) Debug(b bool) options {
+	return append(t, func(o *config) {
 		if !b {
 			return
 		}
 		o.flags = append(o.flags, "-x")
-	}
+	})
 }
 
-func (boption) Tags(tags ...string) boption {
-	return func(o *buildOption) {
+func (t options) Tags(tags ...string) options {
+	return append(t, func(o *config) {
 		o.bctx.BuildTags = tags
-	}
+	})
 }
 
-func (boption) WorkingDirectory(s string) boption {
-	return func(o *buildOption) {
+func (t options) WorkingDirectory(s string) options {
+	return append(t, func(o *config) {
 		o.bctx.Dir = s
-	}
-}
-
-func Build(opts ...boption) (b buildOption) {
-	return langx.Clone(b, opts...)
+	})
 }
 
 // escape hatch for setting command line flags.
 // useful for flags not explicitly implemented by this package.
-func (boption) Flags(flags ...string) boption {
-	return func(o *buildOption) {
+func (t options) Flags(flags ...string) options {
+	return append(t, func(o *config) {
 		o.flags = append(o.flags, flags...)
-	}
+	})
 }
 
 // escape hatch for setting command environment variables.
 // useful for flags not explicitly implemented by this package.
-func (boption) Environ(envvars ...string) boption {
-	return func(o *buildOption) {
+func (t options) Environ(envvars ...string) options {
+	return append(t, func(o *config) {
 		o.environ = append(o.environ, envvars...)
-	}
+	})
 }
 
-func (t buildOption) options() (opts []string) {
-	copy(opts, t.flags)
+// Specify the GOBIN directory, where the golang binary's get placed.
+func (t options) Bin(dir string) options {
+	return append(t, func(o *config) {
+		if encoded := envx.Format("GOBIN", dir); encoded != "" {
+			o.environ = append(o.environ, encoded)
+		}
+	})
+}
+
+// Randomize execution order of the tests using the provided seed value.
+// defaults to on.
+// 0 = off
+// 1 = on
+// N = seed
+func (t options) Randomize(seed int) options {
+	return append(t, func(o *config) {
+		switch seed {
+		case 0:
+			o.randomize = "-shuffle off"
+		case 1:
+			o.randomize = "-shuffle on"
+		default:
+			o.randomize = fmt.Sprintf("-shuffle %d", seed)
+		}
+	})
+}
+
+// The number of times to run the test suite.
+// 0 uses go test default.
+func (t options) Count(n int) options {
+	return append(t, func(o *config) {
+		o.count = countflag(n)
+	})
+}
+
+// The maximum number of concurrent builds (go test -p), test only. defaults to a value derived from the
+// cores and memory available to the workload. always at least 1, values below are raised to 1.
+func (t options) Parallelism(n uint) options {
+	return append(t, func(o *config) {
+		o.parallelism = max(1, n)
+	})
+}
+
+func countflag(n int) string {
+	if n == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("-count %d", n)
+}
+
+// used to disable golang test caching.
+// short for Count(1) see go help test.
+// will only be applied if count is unset.
+func (t options) NoCache() options {
+	return append(t, func(o *config) {
+		if stringsx.Present(o.count) {
+			return
+		}
+
+		o.count = countflag(1)
+	})
+}
+
+func (t options) Verbose(b bool) options {
+	return append(t, func(o *config) {
+		if b {
+			o.verbose = "-v"
+		} else {
+			o.verbose = ""
+		}
+	})
+}
+
+// newconfig applies the options on top of the defaults derived from the environment.
+func newconfig(opts ...option) config {
+	return langx.Clone(config{
+		parallelism: defaultparallelism(),
+	}, opts...)
+}
+
+// flags shared by every go command.
+func (t config) buildflags() (opts []string) {
+	opts = append(opts, t.flags...)
 	if len(t.bctx.BuildTags) > 0 {
 		opts = append(opts, fmt.Sprintf("-tags=%s", strings.Join(t.bctx.BuildTags, ",")))
 	}
@@ -96,27 +182,58 @@ func (t buildOption) options() (opts []string) {
 	return opts
 }
 
-var InstallOption = ioption(nil)
+// defaultparallelism is the go build parallelism (-p). go defaults to the number of cpus, which ignores
+// the memory limit of the container; coverage instrumented test binaries are linked concurrently at
+// several hundred MiB each (with its ld child) and can exhaust the cgroup. it is
+// min(cores, memory / 1GiB), at least 1. when the limits are unknown it falls back to 1GiB and 1 core.
+func defaultparallelism() uint {
+	cores := envx.Int(1, _eg.EnvComputeCoresLimit)
+	memory := langx.FirstNonZero(errorsx.ZeroSilent(memlimitx.FromEnviron(_eg.EnvComputeMemoryLimit)()), uint64(bytesx.GiB))
 
-type ioption func(*installOption)
-
-type installOption struct {
-	buildOption
+	return uint(max(1, min(cores, int(memory/uint64(bytesx.GiB)))))
 }
 
-func (ioption) BuildOptions(b buildOption) ioption {
-	return func(o *installOption) {
-		o.buildOption = b
+// flags for go test.
+func (t config) testflags() (dst []string) {
+	ignoreEmpty := func(dst []string, o string) []string {
+		if stringsx.Blank(o) {
+			return dst
+		}
+
+		return append(dst, o)
 	}
+	dst = t.buildflags()
+	dst = append(dst, fmt.Sprintf("-p %d", t.parallelism))
+	dst = ignoreEmpty(dst, t.randomize)
+	dst = ignoreEmpty(dst, t.count)
+	dst = ignoreEmpty(dst, t.verbose)
+	dst = append(dst, t.coverage)
+
+	return dst
 }
 
-func AutoInstall(options ...ioption) eg.OpFn {
-	var (
-		opts installOption
-	)
+// shorthand for New().AutoInstall()
+func AutoInstall() eg.OpFn {
+	return New().AutoInstall()
+}
 
-	opts = langx.Clone(opts, options...)
-	flags := stringsx.Join(" ", opts.buildOption.options()...)
+// shorthand for New().AutoCompile()
+func AutoCompile() eg.OpFn {
+	return New().AutoCompile()
+}
+
+// shorthand for New().AutoTest()
+func AutoTest() eg.OpFn {
+	return New().AutoTest()
+}
+
+func (t options) AutoInstall() eg.OpFn {
+	return t.autoinstall(shell.Runtime())
+}
+
+func (t options) autoinstall(base shell.Command) eg.OpFn {
+	opts := newconfig(t...)
+	flags := stringsx.Join(" ", opts.buildflags()...)
 
 	return eg.OpFn(func(ctx context.Context, _ eg.Op) (err error) {
 		var (
@@ -127,11 +244,11 @@ func AutoInstall(options ...ioption) eg.OpFn {
 			return err
 		}
 
-		runtime := shell.Runtime().EnvironFrom(goenv...)
+		runtime := base.EnvironFrom(goenv...).EnvironCopy(opts.environ...)
 		timeout := timex.DurationMin(contextx.Until(ctx), timex.DurationFirstNonZero(opts.timeout, shell.DefaultTimeout))
 
-		for gomod := range modfilex.FindModules(stringsx.DefaultIfBlank(opts.bctx.Dir, egenv.WorkingDirectory())) {
-			cmd := stringsx.Join(" ", slicesx.Filter(func(s string) bool { return stringsx.Present(s) }, "go", "-C", filepath.Dir(gomod), "install", flags, "./...")...)
+		for gomod := range modfilex.FindModules(stringsx.DefaultIfBlank(opts.bctx.Dir, egenv.DirectoryWorking())) {
+			cmd := stringsx.Join(" ", slicesx.Filter(func(s string) bool { return stringsx.Present(s) }, "go", "-C", filepath.Dir(gomod), "install", "-modcacherw", flags, "./...")...)
 			if err := shell.Run(ctx, runtime.New(cmd).Timeout(timeout)); err != nil {
 				return errorsx.Wrap(err, "unable to run tests")
 			}
@@ -141,27 +258,13 @@ func AutoInstall(options ...ioption) eg.OpFn {
 	})
 }
 
-var CompileOption = coption(nil)
-
-type coption func(*compileOption)
-
-func (coption) BuildOptions(b buildOption) coption {
-	return func(o *compileOption) {
-		o.buildOption = b
-	}
+func (t options) AutoCompile() eg.OpFn {
+	return t.autocompile(shell.Runtime())
 }
 
-type compileOption struct {
-	buildOption
-}
-
-func AutoCompile(options ...coption) eg.OpFn {
-	var (
-		opts compileOption
-	)
-
-	opts = langx.Clone(opts, options...)
-	flags := stringsx.Join(" ", opts.buildOption.options()...)
+func (t options) autocompile(base shell.Command) eg.OpFn {
+	opts := newconfig(t...)
+	flags := stringsx.Join(" ", opts.buildflags()...)
 
 	return eg.OpFn(func(ctx context.Context, _ eg.Op) (err error) {
 		var (
@@ -172,11 +275,11 @@ func AutoCompile(options ...coption) eg.OpFn {
 			return err
 		}
 
-		runtime := shell.Runtime().EnvironFrom(goenv...).EnvironFrom(opts.buildOption.environ...)
+		runtime := base.EnvironFrom(goenv...).EnvironCopy(opts.environ...)
 		timeout := timex.DurationMin(contextx.Until(ctx), timex.DurationFirstNonZero(opts.timeout, shell.DefaultTimeout))
 
-		for gomod := range modfilex.FindModules(stringsx.DefaultIfBlank(opts.bctx.Dir, egenv.WorkingDirectory())) {
-			cmd := stringsx.Join(" ", "go", "-C", filepath.Dir(gomod), "build", flags, "./...")
+		for gomod := range modfilex.FindModules(stringsx.DefaultIfBlank(opts.bctx.Dir, egenv.DirectoryWorking())) {
+			cmd := stringsx.Join(" ", "go", "-C", filepath.Dir(gomod), "build", "-modcacherw", flags, "./...")
 			if err := shell.Run(ctx, runtime.New(cmd).Timeout(timeout)); err != nil {
 				return errorsx.Wrap(err, "unable to compile")
 			}
@@ -186,110 +289,13 @@ func AutoCompile(options ...coption) eg.OpFn {
 	})
 }
 
-var TestOption = toption(nil)
-
-type toption func(*testOption)
-
-func (toption) BuildOptions(b buildOption) toption {
-	return func(o *testOption) {
-		o.buildOption = b
-	}
+func (t options) AutoTest() eg.OpFn {
+	return t.autotest(shell.Runtime())
 }
 
-// Randomize execution order of the tests using the provided seed value.
-// defaults to on.
-// 0 = off
-// 1 = on
-// N = seed
-func (toption) Randomize(seed int) toption {
-	return func(o *testOption) {
-		switch seed {
-		case 0:
-			o.randomize = "-shuffle off"
-		case 1:
-			o.randomize = "-shuffle on"
-		default:
-			o.randomize = fmt.Sprintf("-shuffle %d", seed)
-		}
-	}
-}
-
-// The number of times to run the test suite.
-// 0 uses go test default.
-func (toption) Count(n int) toption {
-	return func(o *testOption) {
-		switch n {
-		case 0:
-			o.count = ""
-		default:
-			o.count = fmt.Sprintf("-count %d", n)
-		}
-	}
-}
-
-// used to disable golang test caching.
-// short for Count(1) see go help test.
-// will only be applied if count is unset.
-func (t toption) NoCache(o *testOption) {
-	if stringsx.Present(o.count) {
-		return
-	}
-
-	t.Count(1)(o)
-}
-
-func (toption) Verbose(b bool) toption {
-	return func(o *testOption) {
-		if b {
-			o.verbose = "-v"
-		} else {
-			o.verbose = ""
-		}
-	}
-}
-
-// set environment variables for this test specifically.
-func (toption) Environ(envvars ...string) toption {
-	return func(o *testOption) {
-		o.environ = append(o.environ, envvars...)
-	}
-}
-
-type testOption struct {
-	buildOption
-	coverage  string // coverage mode
-	count     string
-	randomize string
-	verbose   string
-	environ   []string
-}
-
-func (t testOption) options() (dst []string) {
-	ignoreEmpty := func(dst []string, o string) []string {
-		if stringsx.Blank(o) {
-			return dst
-		}
-
-		return append(dst, o)
-	}
-	dst = t.buildOption.options()
-	dst = ignoreEmpty(dst, t.randomize)
-	dst = ignoreEmpty(dst, t.count)
-	dst = ignoreEmpty(dst, t.verbose)
-	dst = append(dst, t.coverage)
-
-	return dst
-}
-
-func AutoTest(options ...toption) eg.OpFn {
-	var (
-		opts = testOption{
-			coverage: "-covermode count",
-		}
-	)
-
-	opts = langx.Clone(opts, options...)
-	flags := stringsx.Join(" ", opts.options()...)
+func (t options) autotest(base shell.Command) eg.OpFn {
+	opts := newconfig(append(options{func(o *config) { o.coverage = "-covermode count" }}, t...)...)
+	flags := stringsx.Join(" ", opts.testflags()...)
 
 	return eg.OpFn(func(ctx context.Context, _ eg.Op) (err error) {
 		var (
@@ -297,7 +303,7 @@ func AutoTest(options ...toption) eg.OpFn {
 		)
 
 		covpath := coveragedir()
-		if err := shell.Run(ctx, shell.Newf("mkdir -p %s", covpath)); err != nil {
+		if err := shell.Run(ctx, base.Newf("mkdir -p %s", covpath)); err != nil {
 			return errorsx.Wrap(err, "unable to run tests")
 		}
 
@@ -305,11 +311,11 @@ func AutoTest(options ...toption) eg.OpFn {
 			return err
 		}
 
-		runtime := shell.Runtime().EnvironFrom(goenv...).EnvironFrom(opts.environ...)
+		runtime := base.EnvironFrom(goenv...).EnvironCopy(opts.environ...)
 		timeout := timex.DurationMin(contextx.Until(ctx), timex.DurationFirstNonZero(opts.timeout, shell.DefaultTimeout))
 
-		for gomod := range modfilex.FindModules(egenv.WorkingDirectory()) {
-			cmd := stringsx.Join(" ", "go", "-C", filepath.Dir(gomod), "test", fmt.Sprintf("-timeout=%s", timeout), flags, fmt.Sprintf("-coverprofile %s", filepath.Join(covpath, md5x.String(gomod))), "./...")
+		for gomod := range modfilex.FindModules(egenv.DirectoryWorking()) {
+			cmd := stringsx.Join(" ", "go", "-C", filepath.Dir(gomod), "test", "-modcacherw", fmt.Sprintf("-timeout=%s", timeout), flags, fmt.Sprintf("-coverprofile %s", filepath.Join(covpath, md5x.String(gomod))), "./...")
 			if err := shell.Run(ctx, runtime.New(cmd).Timeout(timeout+time.Second)); err != nil {
 				return errorsx.Wrap(err, "unable to run tests")
 			}
@@ -319,36 +325,16 @@ func AutoTest(options ...toption) eg.OpFn {
 	})
 }
 
-// Record the coverage profile into the duckdb database.
-func RecordCoverage(ctx context.Context, _ eg.Op) (err error) {
-	covpath := coveragedir()
-
-	// recover metrics
-	batch := make([]*events.Coverage, 0, 128)
-	for rep, err := range golangcov.Coverage(ctx, covpath) {
-		if err != nil {
-			return err
-		}
-
-		batch = append(batch, rep)
-
-		if len(batch) == cap(batch) {
-			if err := fficoverage.Report(ctx, batch...); err != nil {
-				return err
-			}
-			batch = batch[:0]
-		}
-	}
-
-	if err := fficoverage.Report(ctx, batch...); err != nil {
-		return err
-	}
-
-	return nil
+// Coverage is the coverage of the profiles AutoTest wrote, with paths relative to the workspace. it is recorded with
+// egcoverage.Report.
+func Coverage() coverage.Options {
+	return coverage.New(func(ctx context.Context) coverage.Seq {
+		return golangcov.Coverage(ctx, coveragedir(), golangcov.Modules(modfilex.FindModules(egenv.DirectoryWorking())))
+	}).Transforms(coverage.TransformPath(egenv.PathRelativeWorkspace))
 }
 
 func CacheDirectory(dirs ...string) string {
-	return egenv.CacheDirectory(_eg.DefaultModuleDirectory(), "golang", filepath.Join(dirs...))
+	return egenv.DirectoryCache(_eg.DefaultModuleDirectory(), "golang", filepath.Join(dirs...))
 }
 
 func CacheBuildDirectory() string {
@@ -360,9 +346,10 @@ func CacheModuleDirectory() string {
 }
 
 // attempt to build the golang environment that sets up
-// the golang environment for caching.
+// the golang environment for caching. only the variables it sets are returned, the process environment is
+// deliberately not copied: it would override what the caller configured.
 func env() ([]string, error) {
-	return envx.Build().FromEnv(os.Environ()...).
+	return envx.Build().
 		Var("GOCACHE", CacheBuildDirectory()).
 		Var("GOMODCACHE", CacheModuleDirectory()).
 		Var("XDG_CACHE_HOME", envx.String(CacheDirectory(), "XDG_CACHE_HOME")). // used by go module code. only set it if its unset.
@@ -371,6 +358,13 @@ func env() ([]string, error) {
 
 // attempt to build the golang environment that sets up
 // the golang environment for caching.
+//
+// only the variables it sets are returned, the process environment is not copied. to inherit it, start from shell.Env()
+// and add these after it, later entries win:
+//
+//	shell.Env().EnvironFrom(eggolang.Env()...)
+//
+// when a []string is needed instead of a command, use egenv.InheritEnv().
 func Env() []string {
 	return errorsx.Must(env())
 }
@@ -385,5 +379,5 @@ func Runtime() shell.Command {
 }
 
 func coveragedir() string {
-	return egenv.EphemeralDirectory(".eg.coverage")
+	return egenv.DirectoryTemp(".eg.coverage")
 }

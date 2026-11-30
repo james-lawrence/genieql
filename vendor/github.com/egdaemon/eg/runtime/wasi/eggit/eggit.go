@@ -9,17 +9,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	_eg "github.com/egdaemon/eg"
-	"github.com/egdaemon/eg/internal/debugx"
-	"github.com/egdaemon/eg/internal/envx"
 	"github.com/egdaemon/eg/internal/errorsx"
-	"github.com/egdaemon/eg/internal/fsx"
-	"github.com/egdaemon/eg/internal/iox"
-	"github.com/egdaemon/eg/internal/slicesx"
-	"github.com/egdaemon/eg/internal/stringsx"
+	"github.com/egdaemon/eg/internal/md5x"
+	"github.com/egdaemon/eg/internal/patternx"
 	"github.com/egdaemon/eg/runtime/wasi/eg"
 	"github.com/egdaemon/eg/runtime/wasi/egenv"
 	"github.com/egdaemon/eg/runtime/wasi/egunsafe/ffigit"
@@ -81,51 +76,91 @@ type commit struct {
 }
 
 // Replace patterns in a string with their values from information in a git commit.
-// %git.hash%              -> the full hex encoded commit id.
-// %git.hash.short%        -> the first 7 characters of the hex encoded commit id.
-// %git.commit.year%       -> year of the commit.
-// %git.commit.month%      -> month of the commit.
-// %git.commit.day%        -> day of the commit.
-// %git.commit.unix%       -> Unix of the commit.
-// %git.commit.unix.milli% -> UnixMilli of the commit.
-// %git.commit.unix.micro% -> UnixMicro of the commit.
-// %eg.git.canonical.uri%  -> the uri of the repository that eg considers to be the canonical uri.
+// the %token% style of tokens is deprecated, use {token}.
+// {git.hash}               -> the full hex encoded commit id.
+// {git.hash.short}         -> the first 7 characters of the hex encoded commit id.
+// {git.commit.year}        -> year of the commit, in UTC.
+// {git.commit.month}       -> month of the commit, in UTC.
+// {git.commit.day}         -> day of the commit, in UTC.
+// {git.commit.seconds}     -> seconds into the day of the commit, in UTC (0 to 86399). with the year, month and day
+// it orders commits and, unlike unix, never passes 2147483647.
+// {git.commit.seconds.short} -> seconds, zero padded to 5 digits (00000 to 86399). the fixed width allows following the
+// day with it, e.g.) {git.commit.day}{git.commit.seconds.short} is a number that sorts by commit time.
+// {git.commit.unix}        -> Unix of the commit.
+// {git.commit.unix.milli}  -> UnixMilli of the commit.
+// {git.commit.unix.micro}  -> UnixMicro of the commit.
+// {eg.git.canonical.uri}   -> the uri of the repository that eg considers to be the canonical uri.
 func (c commit) StringReplace(pattern string) string {
-	cwhen := c.Committer.When
+	patternx.Warn(pattern)
+	// the date is taken in UTC so it does not depend on the committer's timezone and stays consistent with unix.
+	cwhen := c.Committer.When.UTC()
 
 	s := strings.ReplaceAll(pattern, "%git.hash%", c.Hash.String())
+	s = strings.ReplaceAll(s, "{git.hash}", c.Hash.String())
 	s = strings.ReplaceAll(s, "%git.hash.short%", fmt.Sprintf("%7s", c.Hash))
+	s = strings.ReplaceAll(s, "{git.hash.short}", fmt.Sprintf("%7s", c.Hash))
 	s = strings.ReplaceAll(s, "%git.commit.year%", strconv.Itoa(cwhen.Year()))
+	s = strings.ReplaceAll(s, "{git.commit.year}", strconv.Itoa(cwhen.Year()))
 	s = strings.ReplaceAll(s, "%git.commit.month%", strconv.Itoa(int(cwhen.Month())))
+	s = strings.ReplaceAll(s, "{git.commit.month}", strconv.Itoa(int(cwhen.Month())))
 	s = strings.ReplaceAll(s, "%git.commit.day%", strconv.Itoa(cwhen.Day()))
+	s = strings.ReplaceAll(s, "{git.commit.day}", strconv.Itoa(cwhen.Day()))
+	daysecs := cwhen.Hour()*3600 + cwhen.Minute()*60 + cwhen.Second()
+	s = strings.ReplaceAll(s, "{git.commit.seconds}", strconv.Itoa(daysecs))
+	s = strings.ReplaceAll(s, "{git.commit.seconds.short}", fmt.Sprintf("%05d", daysecs))
 	s = strings.ReplaceAll(s, "%git.commit.unix%", strconv.Itoa(int(cwhen.Unix())))
+	s = strings.ReplaceAll(s, "{git.commit.unix}", strconv.Itoa(int(cwhen.Unix())))
 	s = strings.ReplaceAll(s, "%git.commit.unix.milli%", strconv.Itoa(int(cwhen.UnixMilli())))
+	s = strings.ReplaceAll(s, "{git.commit.unix.milli}", strconv.Itoa(int(cwhen.UnixMilli())))
 	s = strings.ReplaceAll(s, "%git.commit.unix.micro%", strconv.Itoa(int(cwhen.UnixMicro())))
+	s = strings.ReplaceAll(s, "{git.commit.unix.micro}", strconv.Itoa(int(cwhen.UnixMicro())))
 	s = strings.ReplaceAll(s, "%eg.git.canonical.uri%", EnvCanonicalURI())
+	s = strings.ReplaceAll(s, "{eg.git.canonical.uri}", EnvCanonicalURI())
 
 	return s
 }
 
 // completely clean any git substitutions from the pattern.
 func PatternClean(pattern string) string {
+	patternx.Warn(pattern)
 	s := strings.ReplaceAll(pattern, ".%", "%")
 	s = strings.ReplaceAll(s, "%.", "%")
+	s = strings.ReplaceAll(s, ".{", "{")
+	s = strings.ReplaceAll(s, "}.", "}")
 	s = strings.ReplaceAll(s, "%git.hash%", "")
+	s = strings.ReplaceAll(s, "{git.hash}", "")
 	s = strings.ReplaceAll(s, "%git.hash.short%", "")
+	s = strings.ReplaceAll(s, "{git.hash.short}", "")
 	s = strings.ReplaceAll(s, "%git.commit.year%", "")
+	s = strings.ReplaceAll(s, "{git.commit.year}", "")
 	s = strings.ReplaceAll(s, "%git.commit.month%", "")
+	s = strings.ReplaceAll(s, "{git.commit.month}", "")
 	s = strings.ReplaceAll(s, "%git.commit.day%", "")
+	s = strings.ReplaceAll(s, "{git.commit.day}", "")
+	s = strings.ReplaceAll(s, "{git.commit.seconds}", "")
+	s = strings.ReplaceAll(s, "{git.commit.seconds.short}", "")
 	s = strings.ReplaceAll(s, "%git.commit.unix%", "")
+	s = strings.ReplaceAll(s, "{git.commit.unix}", "")
 	s = strings.ReplaceAll(s, "%git.commit.unix.milli%", "")
+	s = strings.ReplaceAll(s, "{git.commit.unix.milli}", "")
 	s = strings.ReplaceAll(s, "%git.commit.unix.micro%", "")
+	s = strings.ReplaceAll(s, "{git.commit.unix.micro}", "")
 	s = strings.ReplaceAll(s, "%eg.git.canonical.uri%", "")
+	s = strings.ReplaceAll(s, "{eg.git.canonical.uri}", "")
 	return s
 }
 
 // substitute values in the provided pattern using the environment variable commit.
 // see commit.StringReplace for more details.
+func Pattern(s string) string {
+	return EnvCommit().StringReplace(s)
+}
+
+// substitute values in the provided pattern using the environment variable commit.
+//
+// Deprecated: use Pattern.
 func StringReplace(pattern string) string {
-	return EnvCommit().StringReplace(pattern)
+	return Pattern(pattern)
 }
 
 func EnvCanonicalURI() string {
@@ -149,8 +184,25 @@ func Commitish(ctx context.Context, treeish string) string {
 	return ffigit.Commitish(ctx, treeish)
 }
 
-// clone a git repository from the given uri, remote and treeish.
-func Clone(ctx context.Context, uri, remote, commit string) error {
+// clone a git repository from the given uri, remote and treeish into dir, the commit is preferred.
+// dir is required, a relative dir is relative to the working directory.
+//
+// the clone always happens, EG_UNSAFE_GIT_CLONE_ENABLED=false, which local runs set to avoid cloning the
+// workload's own repository, is ignored. see AutoClone for the clone that honors it.
+func Clone(ctx context.Context, dir, uri, remote, commit string) error {
+	environ, err := egenv.Build().FromEnviron(os.Environ()...).Var(_eg.EnvUnsafeGitCloneEnabled, true).Environ()
+	if err != nil {
+		return err
+	}
+
+	return clone(ctx, []ffigit.Option{ffigit.Environ(environ...)}, dir, uri, remote, commit)
+}
+
+func clone(ctx context.Context, opts []ffigit.Option, dir, uri, remote, commit string) error {
+	if strings.TrimSpace(dir) == "" {
+		return fmt.Errorf("unable to clone destination not specified: %s", dir)
+	}
+
 	if strings.TrimSpace(uri) == "" {
 		return fmt.Errorf("unable to clone url not specified: %s", uri)
 	}
@@ -159,118 +211,49 @@ func Clone(ctx context.Context, uri, remote, commit string) error {
 		return fmt.Errorf("unable to clone remote not specified: %s", remote)
 	}
 
-	return ffigit.Clone(ctx, uri, remote, commit)
+	return ffigit.Clone(ctx, dir, uri, remote, commit, opts...)
+}
+
+// CloneOp returns an operation that clones a git repository, see Clone.
+func CloneOp(dir, uri, remote, commit string) eg.OpFn {
+	return func(ctx context.Context, _ eg.Op) error {
+		return Clone(ctx, dir, uri, remote, commit)
+	}
+}
+
+// AutoCached returns the directory within the repository cache that holds the clone of uri,
+// {cache}/git/{md5(uri)}.git. the name is derived from the uri alone, so every call for the
+// same uri, from any module or workload sharing the cache, resolves to the same directory and
+// different uris never collide. the name is the one the host uses for its own mirrors of uri.
+//
+// the directory is only computed, it is not created. see egenv.DirectoryCache for the lifecycle
+// of the cache: it survives across workloads on a best effort basis, so never rely on its contents.
+func AutoCached(uri string) string {
+	return egenv.DirectoryCache("git", fmt.Sprintf("%s.git", md5x.String(uri)))
+}
+
+// CachedClone returns an operation that clones a git repository into the repository cache,
+// see AutoCached for the location. it is CloneOp without the dir argument: uri, remote and commit
+// behave as they do for Clone, and the same validation applies, a blank uri or remote is an error.
+//
+// because the location is stable for a uri, a later CachedClone, or any other consumer of
+// AutoCached(uri), finds the repository where it was left and the clone only has to bring
+// it up to date. use CloneOp when the repository needs to live at a specific path, e.g.) the
+// working directory.
+func CachedClone(uri, remote, commit string) eg.OpFn {
+	return CloneOp(AutoCached(uri), uri, remote, commit)
 }
 
 // clone the repository specified by the eg environment variables into the working directory.
+//
+// unlike Clone it honors EG_UNSAFE_GIT_CLONE_ENABLED=false, which local runs set because the
+// workload's repository is already present, and skips the clone.
 func AutoClone(ctx context.Context, _ eg.Op) error {
-	if err := Clone(ctx, env.String("", _eg.EnvGitHeadURI), env.String("origin", "EG_GIT_HEAD_REMOTE"), env.String("main", _eg.EnvGitHeadRef)); err != nil {
+	if err := clone(ctx, nil, egenv.DirectoryWorking(), env.String("", _eg.EnvGitHeadURI), env.String("origin", "EG_GIT_HEAD_REMOTE"), env.String("main", _eg.EnvGitHeadCommit, _eg.EnvGitHeadRef)); err != nil {
 		return err
 	}
 
 	return nil
-}
-
-type modified struct {
-	o       sync.Once
-	runtime shell.Command
-	getenv  func(string) string
-	changed []string
-}
-
-func (t *modified) detect(ctx context.Context) error {
-	env := envx.NewEnviron(t.getenv)
-	var (
-		path = egenv.RuntimeDirectory("eg.git.mod")
-	)
-
-	hcommit := env.String("", _eg.EnvGitHeadCommit)
-	bcommit := env.String(hcommit, _eg.EnvGitBaseCommit)
-	if strings.TrimSpace(hcommit) == "" {
-		log.Println(fmt.Errorf("environment variable %s is empty", _eg.EnvGitHeadCommit))
-	} else {
-		debugx.Println("git.modified head commit", hcommit)
-	}
-	if strings.TrimSpace(bcommit) == "" {
-		log.Println(fmt.Errorf("environment variable %s is empty", _eg.EnvGitBaseCommit))
-	} else {
-		debugx.Println("git.modified base commit", bcommit)
-	}
-
-	if hcommit == bcommit {
-		return nil
-	}
-
-	// handle detecting missing commits
-	// if we can't find one of the commits
-	// then we treat it as if the commits were identical
-	// resulting everything being treated as changed.
-	err := shell.Run(
-		ctx,
-		t.runtime.Newf(
-			"git show --name-only %s > /dev/null 2>&1", bcommit,
-		).Directory(egenv.WorkingDirectory()),
-		t.runtime.Newf(
-			"git show --name-only %s > /dev/null 2>&1", hcommit,
-		).Directory(egenv.WorkingDirectory()),
-	)
-	if err != nil {
-		return nil
-	}
-
-	err = shell.Run(
-		ctx,
-		t.runtime.Newf(
-			"git diff --name-only %s..%s | tee %s > /dev/null 2>&1", bcommit, hcommit, path,
-		).Directory(egenv.WorkingDirectory()),
-	)
-	if err != nil {
-		return errorsx.Wrap(err, "git diff failed")
-	}
-
-	mods, err := os.Open(path)
-	// if we didnt generate the changeset then no changes occurred.
-	if fsx.ErrIsNotExist(err) != nil {
-		return nil
-	} else if err != nil {
-		return err
-	}
-
-	smods := iox.String(mods)
-
-	if stringsx.Blank(smods) {
-		return nil
-	}
-
-	t.changed = strings.Split(smods, "\n")
-	return nil
-}
-
-func (t *modified) Changed(paths ...string) func(context.Context) bool {
-	return func(ctx context.Context) bool {
-		t.o.Do(func() {
-			errorsx.Log(t.detect(ctx))
-		})
-
-		debugx.Println("changed", len(t.changed), t.changed, "paths", len(paths))
-		if len(t.changed) == 0 || len(paths) == 0 {
-			return true
-		}
-
-		return stringsx.Present(slicesx.FindOrZero(func(s string) bool {
-			for _, n := range paths {
-				if strings.HasPrefix(s, n) {
-					return true
-				}
-			}
-
-			return false
-		}, t.changed...))
-	}
-}
-
-func NewModified() modified {
-	return modified{o: sync.Once{}, runtime: shell.Runtime(), getenv: os.Getenv}
 }
 
 // Archive creates a gzipped tar archive of the git repository at dir, writing it to dest.
@@ -283,28 +266,39 @@ func archive(runtime shell.Command, dir, dest string) eg.OpFn {
 	return func(ctx context.Context, _ eg.Op) error {
 		return shell.Run(
 			ctx,
-			runtime.Newf("git archive --format=tar.gz -o %s %s", dest, EnvCommit().StringReplace("%git.hash%")).Directory(dir),
+			runtime.Newf("git archive --format=tar.gz -o %s %s", dest, EnvCommit().StringReplace("{git.hash}")).Directory(dir),
 		)
 	}
 }
 
-// AutoArchive clones the repository from the eg environment and archives it.
+// AutoArchive archives the repository cloned into the working directory, see AutoClone, to
+// {commit}.tar.gz within the workspace directory.
 func AutoArchive(ctx context.Context, op eg.Op) error {
-	dir := egenv.WorkingDirectory()
-	dest := egenv.RuntimeDirectory(EnvCommit().StringReplace("%git.hash%") + ".tar.gz")
-	return archive(shell.Runtime(), dir, dest)(ctx, op)
+	return autoarchive(shell.Runtime())(ctx, op)
+}
+
+func autoarchive(runtime shell.Command) eg.OpFn {
+	return func(ctx context.Context, op eg.Op) error {
+		dir := egenv.DirectoryWorking()
+		dest := egenv.DirectoryWorkload(EnvCommit().StringReplace("{git.hash}.tar.gz"))
+		return archive(runtime, dir, dest)(ctx, op)
+	}
 }
 
 // ensures the workspace has not been modified. useful for detecting
 // if there have been changes during the run.
 func Pristine() eg.OpFn {
+	return pristine(shell.Runtime())
+}
+
+func pristine(runtime shell.Command) eg.OpFn {
 	return func(ctx context.Context, _ eg.Op) error {
 		log.Println("ensuring git repository has not changed initiated")
 		defer log.Println("ensuring git repository has not changed completed")
 		return shell.Run(
 			ctx,
-			shell.New("git diff-index --name-only HEAD"),
-			shell.New("git diff-index --quiet HEAD"),
+			runtime.New("git diff-index --name-only HEAD"),
+			runtime.New("git diff-index --quiet HEAD"),
 		)
 	}
 }

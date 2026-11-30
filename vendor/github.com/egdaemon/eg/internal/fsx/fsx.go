@@ -63,6 +63,32 @@ func LocateWithin(dir, name string) string {
 	return name
 }
 
+// LocateWithinUntil looks for the provided filename in dir and then each of its parents, up to and including
+// stop. unlike LocateWithin it never looks above stop and returns an empty string when nothing is found.
+// when dir is not within stop only dir itself is checked.
+func LocateWithinUntil(dir, stop, name string) string {
+	dir, stop = filepath.Clean(dir), filepath.Clean(stop)
+
+	// never walk above a stop that dir is not beneath.
+	if rel, err := filepath.Rel(stop, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		stop = dir
+	}
+
+	for {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+
+		parent := filepath.Dir(dir)
+		if dir == stop || parent == dir {
+			return ""
+		}
+
+		dir = parent
+	}
+}
+
 // LocateFirstInDir locates the first file in the given directory by name.
 func LocateFirstInDir(dir string, names ...string) (result string) {
 	for _, name := range names {
@@ -230,6 +256,11 @@ func CloneTree(ctx context.Context, dstdir string, rootdir string, archive fs.FS
 			return nil
 		}
 
+		// sockets, pipes and devices have no contents to copy.
+		if d.Type()&(fs.ModeSocket|fs.ModeNamedPipe|fs.ModeDevice|fs.ModeCharDevice) != 0 {
+			return nil
+		}
+
 		dst := filepath.Join(dstdir, strings.TrimPrefix(path, rootdir))
 		if rootdir == path {
 			dst = path
@@ -261,6 +292,37 @@ func CloneTree(ctx context.Context, dstdir string, rootdir string, archive fs.FS
 	})
 }
 
+// JoinIfPresent joins rel onto root, blank when root is blank. a blank root means the directory is
+// disabled and must stay blank, joining would turn it into a relative path.
+func JoinIfPresent(root string, rel ...string) string {
+	if root == "" {
+		return ""
+	}
+
+	return filepath.Join(append([]string{root}, rel...)...)
+}
+
+// Relative reports path relative to dir. ok is false when path is not within dir, which includes
+// paths that leave dir, e.g.) dir/../x, and siblings sharing a prefix with it, e.g.) dir-other/x.
+func Relative(dir, path string) (rel string, ok bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+
+	return rel, true
+}
+
+// Rebase locates name beneath from and returns where it is beneath to, blank when name does not exist beneath from.
+// blank means nothing was found, it must stay blank, joining would turn it into to.
+func Rebase(from, to, name string) string {
+	if LocateFirst(filepath.Join(from, name)) == "" {
+		return ""
+	}
+
+	return filepath.Join(to, name)
+}
+
 func MkDirs(perm fs.FileMode, paths ...string) (err error) {
 	for _, p := range paths {
 		if err = os.MkdirAll(p, perm); err != nil {
@@ -273,6 +335,27 @@ func MkDirs(perm fs.FileMode, paths ...string) (err error) {
 	}
 
 	return nil
+}
+
+// RemoveAll removes path and everything beneath it. when removal is denied the
+// directories are made writable and removed again, so read-only trees such as
+// the golang module cache can be removed without paying for the walk otherwise.
+func RemoveAll(path string) error {
+	if err := os.RemoveAll(path); err == nil {
+		return nil
+	} else if errorsx.Ignore(err, fs.ErrPermission) != nil {
+		return err
+	}
+
+	errorsx.Log(filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+
+		return os.Chmod(p, 0700)
+	}))
+
+	return os.RemoveAll(path)
 }
 
 // String reads the entire contents of the file at path and returns it as a string.
